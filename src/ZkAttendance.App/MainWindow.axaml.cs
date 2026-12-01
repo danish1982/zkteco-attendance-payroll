@@ -21,7 +21,9 @@ public partial class MainWindow : Window
         var employeeRepository = new EmployeeRepository(connection);
         var punchRepository = new AttendancePunchRepository(connection);
         var holidayRepository = new HolidayDateRepository(connection);
+        var rawRecordRepository = new RawAttendanceRecordRepository(connection);
+        var advanceRepository = new AdvanceRepository(connection);
 
-        DataContext = new MainViewModel(employeeRepository, punchRepository, holidayRepository);
+        DataContext = new MainViewModel(employeeRepository, punchRepository, holidayRepository, rawRecordRepository, advanceRepository);
     }
 }

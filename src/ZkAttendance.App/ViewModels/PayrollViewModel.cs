@@ -13,9 +13,11 @@ public partial class PayrollViewModel : ObservableObject
     private readonly EmployeeRepository _employeeRepository;
     private readonly AttendancePunchRepository _punchRepository;
     private readonly HolidayDateRepository _holidayRepository;
+    private readonly AdvanceRepository _advanceRepository;
 
     public ObservableCollection<Employee> Employees { get; } = [];
     public ObservableCollection<DateOnly> HolidayDates { get; } = [];
+    public ObservableCollection<Advance> Advances { get; } = [];
 
     [ObservableProperty] private Employee? _selectedEmployee;
 
@@ -24,6 +26,9 @@ public partial class PayrollViewModel : ObservableObject
     [ObservableProperty] private DateTimeOffset? _periodStart = FirstOfThisMonth();
     [ObservableProperty] private DateTimeOffset? _periodEnd = FirstOfThisMonth().AddDays(29);
     [ObservableProperty] private DateTimeOffset? _newHolidayDate = DateTimeOffset.Now;
+    [ObservableProperty] private DateTimeOffset? _newAdvanceDate = DateTimeOffset.Now;
+    [ObservableProperty] private decimal _newAdvanceAmount;
+    [ObservableProperty] private string? _newAdvanceNote;
     [ObservableProperty] private PayrollResult? _result;
     [ObservableProperty] private string _status = string.Empty;
 
@@ -34,13 +39,20 @@ public partial class PayrollViewModel : ObservableObject
     private DateOnly _resultPeriodEnd;
     private Employee? _resultEmployee;
 
-    public PayrollViewModel(EmployeeRepository employeeRepository, AttendancePunchRepository punchRepository, HolidayDateRepository holidayRepository)
+    public PayrollViewModel(EmployeeRepository employeeRepository, AttendancePunchRepository punchRepository, HolidayDateRepository holidayRepository, AdvanceRepository advanceRepository)
     {
         _employeeRepository = employeeRepository;
         _punchRepository = punchRepository;
         _holidayRepository = holidayRepository;
+        _advanceRepository = advanceRepository;
         ReloadEmployees();
     }
+
+    // Wide window (not period-scoped) so the lists on the right aren't
+    // silently limited to whatever payroll period happens to be selected -
+    // same reasoning as ReloadHolidayDates already used.
+    private static (DateOnly Start, DateOnly End) WideWindow() =>
+        (new DateOnly(DateTime.Today.Year - 1, 1, 1), new DateOnly(DateTime.Today.Year + 1, 12, 31));
 
     private static DateTimeOffset FirstOfThisMonth()
     {
@@ -60,7 +72,11 @@ public partial class PayrollViewModel : ObservableObject
         SelectedEmployee = Employees.FirstOrDefault(e => e.Id == previouslySelectedId) ?? Employees.FirstOrDefault();
     }
 
-    partial void OnSelectedEmployeeChanged(Employee? value) => ReloadHolidayDates();
+    partial void OnSelectedEmployeeChanged(Employee? value)
+    {
+        ReloadHolidayDates();
+        ReloadAdvances();
+    }
 
     private void ReloadHolidayDates()
     {
@@ -70,10 +86,7 @@ public partial class PayrollViewModel : ObservableObject
             return;
         }
 
-        // A wide window so the holiday list isn't silently scoped to
-        // whatever period happens to be selected right now.
-        var start = new DateOnly(DateTime.Today.Year - 1, 1, 1);
-        var end = new DateOnly(DateTime.Today.Year + 1, 12, 31);
+        var (start, end) = WideWindow();
         foreach (var date in _holidayRepository.GetByEmployeeAndRange(SelectedEmployee.Id, start, end).OrderBy(d => d))
         {
             HolidayDates.Add(date);
@@ -109,6 +122,48 @@ public partial class PayrollViewModel : ObservableObject
         ReloadHolidayDates();
     }
 
+    private void ReloadAdvances()
+    {
+        Advances.Clear();
+        if (SelectedEmployee is null)
+        {
+            return;
+        }
+
+        var (start, end) = WideWindow();
+        foreach (var advance in _advanceRepository.GetByEmployeeAndRange(SelectedEmployee.Id, start, end))
+        {
+            Advances.Add(advance);
+        }
+    }
+
+    [RelayCommand]
+    private void AddAdvance()
+    {
+        if (SelectedEmployee is null)
+        {
+            return;
+        }
+
+        if (NewAdvanceDate is null || NewAdvanceAmount <= 0)
+        {
+            Status = "Pick a date and enter an amount greater than 0 for the advance.";
+            return;
+        }
+
+        _advanceRepository.Add(SelectedEmployee.Id, DateOnly.FromDateTime(NewAdvanceDate.Value.Date), NewAdvanceAmount, NewAdvanceNote);
+        NewAdvanceAmount = 0;
+        NewAdvanceNote = null;
+        ReloadAdvances();
+    }
+
+    [RelayCommand]
+    private void RemoveAdvance(Advance advance)
+    {
+        _advanceRepository.Remove(advance.Id);
+        ReloadAdvances();
+    }
+
     [RelayCommand]
     private void Calculate()
     {
@@ -135,7 +190,10 @@ public partial class PayrollViewModel : ObservableObject
         var punches = _punchRepository.GetByEmployeeAndRange(SelectedEmployee.Id, start, end);
         var holidays = _holidayRepository.GetByEmployeeAndRange(SelectedEmployee.Id, start, end);
 
-        Result = PayrollCalculator.CalculatePeriod(SelectedEmployee, punches, start, end, holidays);
+        // Advances.ToList() - a wide (not period-scoped) window already
+        // loaded for the selected employee - lets CalculatePeriod itself
+        // split "taken this period" from "outstanding from before".
+        Result = PayrollCalculator.CalculatePeriod(SelectedEmployee, punches, start, end, holidays, advancesForEmployee: Advances.ToList());
         _resultEmployee = SelectedEmployee;
         _resultPeriodStart = start;
         _resultPeriodEnd = end;
@@ -165,5 +223,24 @@ public partial class PayrollViewModel : ObservableObject
             Status = $"Pay slip generation failed: {ex.Message}";
             return null;
         }
+    }
+
+    /// <summary>Plain method, not [RelayCommand] - opens a dialog Window in
+    /// code-behind. Re-fetches holidays/punches rather than reusing
+    /// Result, since PayrollResult doesn't carry the day-by-day detail -
+    /// this is exactly what AttendanceDetailBuilder exists to construct
+    /// from the same inputs Calculate() already used.</summary>
+    public AttendanceDetailViewModel? BuildAttendanceDetail()
+    {
+        if (Result is null || _resultEmployee is null)
+        {
+            Status = "Calculate a payroll result first.";
+            return null;
+        }
+
+        var punches = _punchRepository.GetByEmployeeAndRange(_resultEmployee.Id, _resultPeriodStart, _resultPeriodEnd);
+        var holidays = _holidayRepository.GetByEmployeeAndRange(_resultEmployee.Id, _resultPeriodStart, _resultPeriodEnd);
+        var days = AttendanceDetailBuilder.BuildDailyBreakdown(_resultEmployee, punches, _resultPeriodStart, _resultPeriodEnd, holidays);
+        return new AttendanceDetailViewModel(_resultEmployee, _resultPeriodStart, _resultPeriodEnd, days);
     }
 }

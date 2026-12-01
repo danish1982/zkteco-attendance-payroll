@@ -8,10 +8,15 @@ public sealed class MainViewModel
     public DeviceSyncViewModel DeviceSync { get; }
     public PayrollViewModel Payroll { get; }
 
-    public MainViewModel(EmployeeRepository employeeRepository, AttendancePunchRepository punchRepository, HolidayDateRepository holidayRepository)
+    public MainViewModel(
+        EmployeeRepository employeeRepository,
+        AttendancePunchRepository punchRepository,
+        HolidayDateRepository holidayRepository,
+        RawAttendanceRecordRepository rawRecordRepository,
+        AdvanceRepository advanceRepository)
     {
-        Employees = new EmployeesViewModel(employeeRepository);
-        DeviceSync = new DeviceSyncViewModel(punchRepository, employeeRepository);
-        Payroll = new PayrollViewModel(employeeRepository, punchRepository, holidayRepository);
+        Employees = new EmployeesViewModel(employeeRepository, punchRepository, rawRecordRepository);
+        DeviceSync = new DeviceSyncViewModel(punchRepository, employeeRepository, rawRecordRepository);
+        Payroll = new PayrollViewModel(employeeRepository, punchRepository, holidayRepository, advanceRepository);
     }
 }

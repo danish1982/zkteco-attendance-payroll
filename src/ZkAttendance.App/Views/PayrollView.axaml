@@ -32,6 +32,7 @@
             <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,8,0,0">
                 <Button Content="Calculate" Command="{Binding CalculateCommand}" />
                 <Button Content="Print Pay Slip..." Click="OnPrintPaySlipClick" IsEnabled="{Binding Result, Converter={x:Static conv:ObjectConverters.IsNotNull}}" />
+                <Button Content="View Attendance Details..." Click="OnViewAttendanceDetailClick" IsEnabled="{Binding Result, Converter={x:Static conv:ObjectConverters.IsNotNull}}" />
             </StackPanel>
 
             <TextBlock Text="{Binding Status}" Foreground="Gray" TextWrapping="Wrap" />
@@ -44,7 +45,10 @@
                     <TextBlock Text="{Binding Result.HolidayPay, StringFormat='Holiday pay: Rs {0:N2}'}" />
                     <TextBlock Text="{Binding Result.ActualWorkedMinutes, StringFormat='Actual worked minutes: {0}'}" />
                     <TextBlock Text="{Binding Result.ExtraOrShortMinutes, StringFormat='Extra / short minutes: {0}'}" />
-                    <TextBlock Text="{Binding Result.FinalPay, StringFormat='Salary to be paid this period: Rs {0:N2}'}" FontWeight="Bold" FontSize="16" />
+                    <TextBlock Text="{Binding Result.FinalPay, StringFormat='Salary to be paid this period: Rs {0:N2}'}" FontWeight="Bold" />
+                    <TextBlock Text="{Binding Result.AdvancesTakenThisPeriod, StringFormat='Advance taken this period: Rs {0:N2}'}" />
+                    <TextBlock Text="{Binding Result.NetSalaryAfterAdvance, StringFormat='Net salary after advance: Rs {0:N2}'}" FontWeight="Bold" FontSize="16" />
+                    <TextBlock Text="{Binding Result.AdvanceBalanceBeforePeriod, StringFormat='Outstanding advance balance from before this period (reference only, not deducted): Rs {0:N2}'}" TextWrapping="Wrap" />
 
                     <TextBlock Text="Daily allowances &amp; punctuality bonus (paid separately in cash - shown here for your records only)" TextWrapping="Wrap" FontWeight="Bold" Margin="0,12,0,0" />
                     <TextBlock Text="{Binding Result.DaysPresent, StringFormat='Days present: {0}'}" />
@@ -68,13 +72,41 @@
             <DatePicker SelectedDate="{Binding NewHolidayDate}" />
             <Button Content="Add Holiday Date" Command="{Binding AddHolidayDateCommand}" />
 
-            <ListBox ItemsSource="{Binding HolidayDates}" Height="300">
+            <ListBox ItemsSource="{Binding HolidayDates}" Height="200">
                 <ListBox.ItemTemplate>
                     <DataTemplate x:DataType="sys:DateOnly">
                         <Grid ColumnDefinitions="1*,Auto">
                             <TextBlock Grid.Column="0" Text="{Binding}" VerticalAlignment="Center" />
                             <Button Grid.Column="1" Content="Remove"
                                     Command="{Binding $parent[ListBox].((vm:PayrollViewModel)DataContext).RemoveHolidayDateCommand}"
+                                    CommandParameter="{Binding}" />
+                        </Grid>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+
+            <TextBlock Text="Advances Taken (Selected Employee)" FontWeight="Bold" FontSize="16" Margin="0,16,0,0" />
+            <TextBlock Text="An advance dated inside the calculated period is deducted from that period's pay; an older one is kept only as a reference balance." TextWrapping="Wrap" Foreground="Gray" />
+
+            <TextBlock Text="Date" />
+            <DatePicker SelectedDate="{Binding NewAdvanceDate}" />
+            <TextBlock Text="Amount" />
+            <NumericUpDown Value="{Binding NewAdvanceAmount}" Minimum="0" FormatString="F2" />
+            <TextBlock Text="Note (optional)" />
+            <TextBox Text="{Binding NewAdvanceNote}" />
+            <Button Content="Add Advance" Command="{Binding AddAdvanceCommand}" />
+
+            <ListBox ItemsSource="{Binding Advances}" Height="200">
+                <ListBox.ItemTemplate>
+                    <DataTemplate x:DataType="domain:Advance">
+                        <Grid ColumnDefinitions="1*,Auto">
+                            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8">
+                                <TextBlock Text="{Binding Date}" VerticalAlignment="Center" />
+                                <TextBlock Text="{Binding Amount, StringFormat='Rs {0:N2}'}" VerticalAlignment="Center" />
+                                <TextBlock Text="{Binding Note}" VerticalAlignment="Center" Foreground="Gray" />
+                            </StackPanel>
+                            <Button Grid.Column="1" Content="Remove"
+                                    Command="{Binding $parent[ListBox].((vm:PayrollViewModel)DataContext).RemoveAdvanceCommand}"
                                     CommandParameter="{Binding}" />
                         </Grid>
                     </DataTemplate>

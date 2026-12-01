@@ -40,7 +40,10 @@ public sealed class PaySlipDocument(Employee employee, PayrollResult result, Dat
                 column.Item().Text($"Actual worked minutes: {result.ActualWorkedMinutes}");
                 column.Item().Text($"Extra / short minutes: {result.ExtraOrShortMinutes}");
 
-                column.Item().PaddingTop(8).Text($"Salary to be paid this period: Rs {result.FinalPay:N2}").FontSize(14).Bold();
+                column.Item().PaddingTop(8).Text($"Salary to be paid this period: Rs {result.FinalPay:N2}").Bold();
+                column.Item().Text($"Advance taken this period: Rs {result.AdvancesTakenThisPeriod:N2}");
+                column.Item().Text($"Net salary after advance: Rs {result.NetSalaryAfterAdvance:N2}").FontSize(14).Bold();
+                column.Item().Text($"Outstanding advance balance from before this period (reference only, not deducted): Rs {result.AdvanceBalanceBeforePeriod:N2}");
 
                 column.Item().PaddingTop(16).Text("Daily allowances & punctuality bonus (paid separately in cash - shown here for your records only)").Bold();
                 column.Item().Text($"Days present: {result.DaysPresent}");

@@ -51,6 +51,25 @@ internal static class SqliteSchema
                 Date TEXT NOT NULL,
                 UNIQUE(EmployeeId, Date)
             );
+
+            CREATE TABLE IF NOT EXISTS RawAttendanceRecords (
+                Id INTEGER PRIMARY KEY AUTOINCREMENT,
+                DeviceUserId TEXT NOT NULL,
+                PunchTime TEXT NOT NULL,
+                Status INTEGER NOT NULL,
+                PunchType INTEGER NOT NULL,
+                UNIQUE(DeviceUserId, PunchTime, Status, PunchType)
+            );
+            CREATE INDEX IF NOT EXISTS IX_RawAttendanceRecords_DeviceUserId ON RawAttendanceRecords(DeviceUserId);
+
+            CREATE TABLE IF NOT EXISTS Advances (
+                Id INTEGER PRIMARY KEY AUTOINCREMENT,
+                EmployeeId INTEGER NOT NULL REFERENCES Employees(Id),
+                Date TEXT NOT NULL,
+                Amount TEXT NOT NULL,
+                Note TEXT NULL
+            );
+            CREATE INDEX IF NOT EXISTS IX_Advances_EmployeeId ON Advances(EmployeeId);
             """;
         command.ExecuteNonQuery();
     }

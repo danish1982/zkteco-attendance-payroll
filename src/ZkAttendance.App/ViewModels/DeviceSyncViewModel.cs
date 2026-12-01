@@ -14,6 +14,7 @@ public partial class DeviceSyncViewModel : ObservableObject
 {
     private readonly AttendancePunchRepository _punchRepository;
     private readonly EmployeeRepository _employeeRepository;
+    private readonly RawAttendanceRecordRepository _rawRecordRepository;
 
     [ObservableProperty] private string _host = "192.168.1.201";
 
@@ -24,10 +25,11 @@ public partial class DeviceSyncViewModel : ObservableObject
     [ObservableProperty] private string _status = "Not connected.";
     [ObservableProperty] private bool _isSyncing;
 
-    public DeviceSyncViewModel(AttendancePunchRepository punchRepository, EmployeeRepository employeeRepository)
+    public DeviceSyncViewModel(AttendancePunchRepository punchRepository, EmployeeRepository employeeRepository, RawAttendanceRecordRepository rawRecordRepository)
     {
         _punchRepository = punchRepository;
         _employeeRepository = employeeRepository;
+        _rawRecordRepository = rawRecordRepository;
     }
 
     [RelayCommand]
@@ -44,6 +46,13 @@ public partial class DeviceSyncViewModel : ObservableObject
             Status = "Connected - downloading attendance logs...";
             var records = await client.GetAttendanceLogsAsync();
             await client.DisconnectAsync();
+
+            // Cache every pulled record locally, matched or not - the
+            // device's log is never cleared by this app, but working
+            // offline shouldn't depend on reconnecting to it again once an
+            // employee's Device Enroll Id is set later (see
+            // EmployeesViewModel.Save's re-match pass).
+            _rawRecordRepository.InsertMany(records);
 
             var byDeviceEnrollId = _employeeRepository.GetAll()
                 .Where(e => !string.IsNullOrEmpty(e.DeviceEnrollId))
@@ -78,8 +87,8 @@ public partial class DeviceSyncViewModel : ObservableObject
             Status = unmatchedDeviceIds.Count == 0
                 ? $"Synced {punches.Count} punches from {records.Count} device log entries.{deviceReportedCount} Log: {logFile}"
                 : $"Synced {punches.Count} punches from {records.Count} device log entries.{deviceReportedCount} " +
-                  $"{unmatchedDeviceIds.Count} device id(s) have no matching employee: {string.Join(", ", unmatchedDeviceIds)}. " +
-                  $"Set that employee's Device Enroll Id on the Employees tab and sync again. Log: {logFile}";
+                  $"{unmatchedDeviceIds.Count} device id(s) have no matching employee yet: {string.Join(", ", unmatchedDeviceIds)}. " +
+                  $"Their records are cached locally - set that employee's Device Enroll Id on the Employees tab and saving will pick them up automatically, no need to sync again. Log: {logFile}";
         }
         catch (Exception ex)
         {

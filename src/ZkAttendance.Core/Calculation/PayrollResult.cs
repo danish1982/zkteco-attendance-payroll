@@ -25,7 +25,9 @@ public sealed record PayrollResult(
     decimal BreakfastAllowanceTotal = 0m,
     decimal DinnerAllowanceTotal = 0m,
     int PunctualityBonusDays = 0,
-    decimal PunctualityBonusTotal = 0m)
+    decimal PunctualityBonusTotal = 0m,
+    decimal AdvancesTakenThisPeriod = 0m,
+    decimal AdvanceBalanceBeforePeriod = 0m)
 {
     /// <summary>Sum of every allowance/bonus total above - the cash layer on
     /// top of the time-proportional base formula in FinalPay.</summary>
@@ -34,4 +36,11 @@ public sealed record PayrollResult(
 
     /// <summary>What the employee is actually paid this period.</summary>
     public decimal GrossPay => FinalPay + TotalAllowances;
+
+    /// <summary>The real hand-over figure once this period's own advance is
+    /// subtracted - matches Danish's own spreadsheet rule (Pay = Salary
+    /// Payable - Advance taken this period). AdvanceBalanceBeforePeriod is
+    /// reference only and is deliberately NOT subtracted here - his sheet
+    /// doesn't force-deduct an older balance either.</summary>
+    public decimal NetSalaryAfterAdvance => FinalPay - AdvancesTakenThisPeriod;
 }

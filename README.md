@@ -59,14 +59,35 @@ via `dotnet publish -r win-x64 --self-contained`.
   the device's own enrolled user list straight into new Employee rows -
   name + Device Enroll Id only, salary/allowances still set by hand
   afterward), and Payroll (pick an employee and a period, manage that
-  employee's holiday dates, run the `PayrollResult` breakdown, and print
-  a pay slip). The daily allowances and punctuality bonus are shown for
+  employee's holiday dates and cash advances, run the `PayrollResult`
+  breakdown, print a pay slip, and view/print a day-by-day attendance
+  detail). The daily allowances and punctuality bonus are shown for
   reference only - confirmed with Danish that he pays those separately in
   cash, so they're never added into "the salary"; the one salary figure
   ("Salary to be paid this period") is `FinalPay` alone, both on screen
   and on the printed pay slip (PDF, generated via QuestPDF and opened in
   the OS default viewer so Windows' own Print button handles printing).
   Real data lives in `attendance.db` next to the executable.
+- **Offline-first device sync**: every attendance record pulled from the
+  device is cached locally (`RawAttendanceRecords`), matched to an
+  employee or not - so a record for a device user id with no matching
+  Employee yet isn't lost. Setting that employee's Device Enroll Id on the
+  Employees tab later re-matches the cache automatically on save, with no
+  need to reconnect to the device (it's never cleared by this app, but
+  working offline shouldn't depend on it being reachable a second time).
+- **Salary advances** (Payroll tab, per employee): confirmed against
+  Danish's own spreadsheet - an advance dated inside the calculated period
+  is deducted from that period's pay (`NetSalaryAfterAdvance`); an advance
+  dated before the period is kept as a reference-only outstanding balance
+  and is deliberately never force-deducted, matching his sheet's own
+  behavior.
+- **Attendance detail view** (Payroll tab, "View Attendance Details..."):
+  a day-by-day breakdown - holiday/present/absent, first/last punch,
+  worked minutes, punctuality, allowances earned - for showing an employee
+  exactly how their salary was worked out, also printable as a PDF. Built
+  on `AttendanceDetailBuilder`, which reuses the exact same per-day rules
+  (`PayrollCalculator.MinutesWorkedOnDay`, `AllowanceCalculator.IsPunctual`)
+  the summary figures are computed from, so the two can never disagree.
 - `tests/ZkAttendance.Core.Tests` - xUnit tests for Core, including the
   ZKTeco protocol client tested against a mock TCP server (the real device
   isn't reachable from this sandbox).

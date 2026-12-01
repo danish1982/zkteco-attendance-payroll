@@ -1,0 +1,38 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:ZkAttendance.App.ViewModels"
+        x:Class="ZkAttendance.App.Views.AttendanceDetailWindow"
+        x:DataType="vm:AttendanceDetailViewModel"
+        Title="Attendance Detail"
+        Width="820" Height="600">
+
+    <Grid RowDefinitions="Auto,Auto,*,Auto" Margin="16">
+        <TextBlock Grid.Row="0" Text="{Binding Employee.Name, StringFormat='Attendance Detail - {0}'}" FontWeight="Bold" FontSize="16" />
+        <TextBlock Grid.Row="1" Margin="0,4,0,8">
+            <Run Text="Period:" /> <Run Text="{Binding PeriodStart}" /> <Run Text="to" /> <Run Text="{Binding PeriodEnd}" />
+        </TextBlock>
+
+        <DataGrid Grid.Row="2"
+                  ItemsSource="{Binding Days}"
+                  IsReadOnly="True"
+                  GridLinesVisibility="Horizontal"
+                  AutoGenerateColumns="False">
+            <DataGrid.Columns>
+                <DataGridTextColumn Header="Date" Binding="{Binding Date}" Width="100" />
+                <DataGridCheckBoxColumn Header="Holiday" Binding="{Binding IsHoliday}" Width="70" />
+                <DataGridCheckBoxColumn Header="Present" Binding="{Binding IsPresent}" Width="70" />
+                <DataGridTextColumn Header="First Punch" Binding="{Binding FirstPunch}" Width="140" />
+                <DataGridTextColumn Header="Last Punch" Binding="{Binding LastPunch}" Width="140" />
+                <DataGridTextColumn Header="Punches" Binding="{Binding PunchCount}" Width="70" />
+                <DataGridTextColumn Header="Worked Min" Binding="{Binding WorkedMinutes}" Width="90" />
+                <DataGridCheckBoxColumn Header="Punctual" Binding="{Binding EarnedPunctualityBonus}" Width="70" />
+                <DataGridTextColumn Header="Allowances" Binding="{Binding AllowancesEarned, StringFormat='Rs {0:N2}'}" Width="100" />
+            </DataGrid.Columns>
+        </DataGrid>
+
+        <StackPanel Grid.Row="3" Orientation="Horizontal" Spacing="8" Margin="0,8,0,0">
+            <Button Content="Print..." Click="OnPrintClick" />
+            <TextBlock Text="{Binding Status}" Foreground="Gray" VerticalAlignment="Center" TextWrapping="Wrap" />
+        </StackPanel>
+    </Grid>
+</Window>

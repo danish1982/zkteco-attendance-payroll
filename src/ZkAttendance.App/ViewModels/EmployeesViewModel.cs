@@ -10,6 +10,8 @@ namespace ZkAttendance.App.ViewModels;
 public partial class EmployeesViewModel : ObservableObject
 {
     private readonly EmployeeRepository _repository;
+    private readonly AttendancePunchRepository _punchRepository;
+    private readonly RawAttendanceRecordRepository _rawRecordRepository;
 
     public ObservableCollection<Employee> Employees { get; } = [];
 
@@ -18,9 +20,11 @@ public partial class EmployeesViewModel : ObservableObject
 
     public EmployeeEditorViewModel Editor { get; } = new();
 
-    public EmployeesViewModel(EmployeeRepository repository)
+    public EmployeesViewModel(EmployeeRepository repository, AttendancePunchRepository punchRepository, RawAttendanceRecordRepository rawRecordRepository)
     {
         _repository = repository;
+        _punchRepository = punchRepository;
+        _rawRecordRepository = rawRecordRepository;
         Reload();
     }
 
@@ -59,18 +63,51 @@ public partial class EmployeesViewModel : ObservableObject
         }
 
         var employee = Editor.ToEmployee();
+        Employee saved;
         if (employee.Id == 0)
         {
-            var inserted = _repository.Insert(employee);
-            Status = $"Added {inserted.Name}.";
+            saved = _repository.Insert(employee);
+            Status = $"Added {saved.Name}.";
         }
         else
         {
             _repository.Update(employee);
-            Status = $"Saved {employee.Name}.";
+            saved = employee;
+            Status = $"Saved {saved.Name}.";
+        }
+
+        var backfilled = RematchCachedDeviceRecords(saved);
+        if (backfilled > 0)
+        {
+            Status += $" Picked up {backfilled} previously-unmatched punch(es) from the device cache.";
         }
 
         Reload();
+    }
+
+    /// <summary>Applies any attendance records already cached locally from
+    /// a past device sync (see RawAttendanceRecordRepository) that match
+    /// this employee's Device Enroll Id but weren't matched to anyone at
+    /// sync time - so setting the id here is enough, no need to reconnect
+    /// to the device and sync again. Safe to call on every save:
+    /// AttendancePunchRepository.InsertMany is idempotent.</summary>
+    private int RematchCachedDeviceRecords(Employee employee)
+    {
+        if (string.IsNullOrWhiteSpace(employee.DeviceEnrollId))
+        {
+            return 0;
+        }
+
+        var cachedRecords = _rawRecordRepository.GetByDeviceUserId(employee.DeviceEnrollId);
+        if (cachedRecords.Count == 0)
+        {
+            return 0;
+        }
+
+        var punches = cachedRecords
+            .Select(r => new AttendancePunch(employee.Id, new DateTimeOffset(r.Timestamp, TimeSpan.Zero), AttendanceSource.ZkDevice))
+            .ToList();
+        return _punchRepository.InsertMany(punches);
     }
 
     /// <summary>Plain methods, not [RelayCommand] - the file picker

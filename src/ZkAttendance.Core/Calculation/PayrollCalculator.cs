@@ -51,12 +51,22 @@ public static class PayrollCalculator
         DateOnly periodStart,
         DateOnly periodEnd,
         IReadOnlySet<DateOnly> holidayDatesForEmployee,
-        int salaryDaysInPeriod = DefaultSalaryDaysInPeriod)
+        int salaryDaysInPeriod = DefaultSalaryDaysInPeriod,
+        IReadOnlyList<Advance>? advancesForEmployee = null)
     {
         var holidayDaysInPeriod = holidayDatesForEmployee.Count(d => d >= periodStart && d <= periodEnd);
 
         var baseResult = Calculate(employee, punchesInPeriod, holidayDaysInPeriod, salaryDaysInPeriod);
         var allowances = AllowanceCalculator.Calculate(employee, punchesInPeriod, holidayDatesForEmployee, periodStart, periodEnd);
+
+        // advancesForEmployee is expected to be a wide (not period-scoped)
+        // window - this is what lets it tell "taken this period" (deducted
+        // from pay) apart from "outstanding from before this period"
+        // (reference only, never force-deducted - matches Danish's own
+        // spreadsheet, where an older balance sits untouched).
+        var advances = advancesForEmployee ?? [];
+        var advancesTakenThisPeriod = advances.Where(a => a.Date >= periodStart && a.Date <= periodEnd).Sum(a => a.Amount);
+        var advanceBalanceBeforePeriod = advances.Where(a => a.Date < periodStart).Sum(a => a.Amount);
 
         return baseResult with
         {
@@ -67,6 +77,8 @@ public static class PayrollCalculator
             DinnerAllowanceTotal = allowances.DinnerAllowanceTotal,
             PunctualityBonusDays = allowances.PunctualityBonusDays,
             PunctualityBonusTotal = allowances.PunctualityBonusTotal,
+            AdvancesTakenThisPeriod = advancesTakenThisPeriod,
+            AdvanceBalanceBeforePeriod = advanceBalanceBeforePeriod,
         };
     }
 
@@ -122,32 +134,36 @@ public static class PayrollCalculator
     }
 
     /// <summary>Groups punches by calendar day (in the punch's own offset -
-    /// callers should pass punches already in the business's local time),
-    /// pairs them chronologically within each day (1st+2nd, 3rd+4th, ...) -
-    /// not by any in/out flag the device might report, since that's not
-    /// reliable across firmware/config combinations. A gap between pairs
-    /// (e.g. a mid-day personal break the employee clocked out/in for) is
-    /// naturally excluded since only time within a pair is summed. An odd
-    /// trailing punch (forgot to clock out) contributes nothing for that
-    /// day rather than being guessed at.</summary>
+    /// callers should pass punches already in the business's local time)
+    /// and sums each day's paired minutes via <see cref="MinutesWorkedOnDay"/>.</summary>
     private static int SumPairedPunchMinutes(IReadOnlyList<AttendancePunch> punches)
     {
         var byDay = punches
             .GroupBy(p => p.PunchTime.Date)
-            .Select(g => g.OrderBy(p => p.PunchTime).ToList());
+            .Select(g => g.OrderBy(p => p.PunchTime).Select(p => p.PunchTime).ToList());
 
-        var total = 0;
-        foreach (var dayPunches in byDay)
+        return byDay.Sum(MinutesWorkedOnDay);
+    }
+
+    /// <summary>Pairs one day's punch times chronologically (1st+2nd,
+    /// 3rd+4th, ...) - not by any in/out flag the device might report,
+    /// since that's not reliable across firmware/config combinations. A
+    /// gap between pairs (e.g. a mid-day personal break the employee
+    /// clocked out/in for) is naturally excluded since only time within a
+    /// pair is summed. An odd trailing punch (forgot to clock out)
+    /// contributes nothing for that day rather than being guessed at.
+    /// Exposed (not private) so AttendanceDetailBuilder's per-day
+    /// breakdown can reuse the exact same rule - the detail view must
+    /// never disagree with this base formula's own totals.</summary>
+    public static int MinutesWorkedOnDay(IReadOnlyList<DateTimeOffset> punchTimesForDay)
+    {
+        var sorted = punchTimesForDay.OrderBy(t => t).ToList();
+        var dayMinutes = 0m;
+        for (var i = 0; i + 1 < sorted.Count; i += 2)
         {
-            var dayMinutes = 0m;
-            for (var i = 0; i + 1 < dayPunches.Count; i += 2)
-            {
-                dayMinutes += (decimal)(dayPunches[i + 1].PunchTime - dayPunches[i].PunchTime).TotalMinutes;
-            }
-
-            total += (int)Math.Round(Math.Max(dayMinutes, 0m), MidpointRounding.AwayFromZero);
+            dayMinutes += (decimal)(sorted[i + 1] - sorted[i]).TotalMinutes;
         }
 
-        return total;
+        return (int)Math.Round(Math.Max(dayMinutes, 0m), MidpointRounding.AwayFromZero);
     }
 }

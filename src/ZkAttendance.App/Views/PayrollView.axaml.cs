@@ -25,4 +25,29 @@ public partial class PayrollView : UserControl
             Process.Start(new ProcessStartInfo(filePath) { UseShellExecute = true });
         }
     }
+
+    private void OnViewAttendanceDetailClick(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is not PayrollViewModel viewModel)
+        {
+            return;
+        }
+
+        var detailViewModel = viewModel.BuildAttendanceDetail();
+        if (detailViewModel is null)
+        {
+            return;
+        }
+
+        var window = new AttendanceDetailWindow { DataContext = detailViewModel };
+        var topLevel = TopLevel.GetTopLevel(this);
+        if (topLevel is Window owner)
+        {
+            window.Show(owner);
+        }
+        else
+        {
+            window.Show();
+        }
+    }
 }

@@ -1,4 +1,6 @@
+using Microsoft.Data.Sqlite;
 using ZkAttendance.App.ViewModels;
+using ZkAttendance.Core.Device;
 using ZkAttendance.Core.Domain;
 using ZkAttendance.Core.Persistence;
 
@@ -9,11 +11,14 @@ namespace ZkAttendance.App.Tests.ViewModels;
 /// repository, same style as the Core persistence tests.</summary>
 public class EmployeesViewModelTests
 {
+    private static EmployeesViewModel BuildViewModel(SqliteConnection connection, EmployeeRepository employeeRepository) =>
+        new(employeeRepository, new AttendancePunchRepository(connection), new RawAttendanceRecordRepository(connection));
+
     [Fact]
     public void Save_NewEmployee_InsertsAndAppearsInTheList()
     {
         var connection = ZkAttendanceDatabase.OpenAndEnsureCreated(":memory:");
-        var viewModel = new EmployeesViewModel(new EmployeeRepository(connection));
+        var viewModel = BuildViewModel(connection, new EmployeeRepository(connection));
 
         viewModel.NewCommand.Execute(null);
         viewModel.Editor.Name = "Faizan";
@@ -29,7 +34,7 @@ public class EmployeesViewModelTests
     public void Save_WithoutAName_DoesNotInsert_AndSetsStatus()
     {
         var connection = ZkAttendanceDatabase.OpenAndEnsureCreated(":memory:");
-        var viewModel = new EmployeesViewModel(new EmployeeRepository(connection));
+        var viewModel = BuildViewModel(connection, new EmployeeRepository(connection));
 
         viewModel.NewCommand.Execute(null);
         viewModel.SaveCommand.Execute(null);
@@ -43,8 +48,8 @@ public class EmployeesViewModelTests
     {
         var connection = ZkAttendanceDatabase.OpenAndEnsureCreated(":memory:");
         var repository = new EmployeeRepository(connection);
-        repository.Insert(new Core.Domain.Employee { Id = 0, Name = "Riaz", BaseMonthlySalary = 28000m });
-        var viewModel = new EmployeesViewModel(repository);
+        repository.Insert(new Employee { Id = 0, Name = "Riaz", BaseMonthlySalary = 28000m });
+        var viewModel = BuildViewModel(connection, repository);
 
         viewModel.SelectedEmployee = viewModel.Employees[0];
 
@@ -60,7 +65,7 @@ public class EmployeesViewModelTests
         // EmployeeRepository instance (same underlying connection), and
         // this VM's own in-memory list doesn't know until told to refresh.
         var connection = ZkAttendanceDatabase.OpenAndEnsureCreated(":memory:");
-        var viewModel = new EmployeesViewModel(new EmployeeRepository(connection));
+        var viewModel = BuildViewModel(connection, new EmployeeRepository(connection));
         Assert.Empty(viewModel.Employees);
 
         new EmployeeRepository(connection).Insert(new Employee { Id = 0, Name = "Imported", BaseMonthlySalary = 0m });
@@ -72,6 +77,31 @@ public class EmployeesViewModelTests
     }
 
     [Fact]
+    public void Save_EmployeeWithDeviceEnrollId_BackfillsPunchesFromTheRawRecordCache()
+    {
+        // Mirrors the real scenario: a past device sync pulled a punch for
+        // device user "101" before any Employee had that Device Enroll
+        // Id, so it was cached but never matched. Saving an employee with
+        // that id now should pick it up immediately - no device needed.
+        var connection = ZkAttendanceDatabase.OpenAndEnsureCreated(":memory:");
+        var punchRepository = new AttendancePunchRepository(connection);
+        var rawRecordRepository = new RawAttendanceRecordRepository(connection);
+        rawRecordRepository.InsertMany([new RawAttendanceRecord("101", new DateTime(2026, 1, 5, 10, 0, 0), 0, 0)]);
+
+        var viewModel = new EmployeesViewModel(new EmployeeRepository(connection), punchRepository, rawRecordRepository);
+        viewModel.NewCommand.Execute(null);
+        viewModel.Editor.Name = "Faizan";
+        viewModel.Editor.BaseMonthlySalary = 30000m;
+        viewModel.Editor.DeviceEnrollId = "101";
+        viewModel.SaveCommand.Execute(null);
+
+        var savedEmployee = viewModel.Employees[0];
+        var punches = punchRepository.GetByEmployeeAndRange(savedEmployee.Id, new DateOnly(2026, 1, 1), new DateOnly(2026, 1, 31));
+        Assert.Single(punches);
+        Assert.Contains("1 previously-unmatched", viewModel.Status);
+    }
+
+    [Fact]
     public void ExportThenImportFromExcel_RoundTripsAndUpdatesExistingEmployeeById()
     {
         var filePath = Path.Combine(Path.GetTempPath(), $"employees-vm-test-{Guid.NewGuid():N}.xlsx");
@@ -80,7 +110,7 @@ public class EmployeesViewModelTests
             var connection = ZkAttendanceDatabase.OpenAndEnsureCreated(":memory:");
             var repository = new EmployeeRepository(connection);
             var faizan = repository.Insert(new Employee { Id = 0, Name = "Faizan", BaseMonthlySalary = 30000m });
-            var viewModel = new EmployeesViewModel(repository);
+            var viewModel = BuildViewModel(connection, repository);
 
             viewModel.ExportToExcel(filePath);
             Assert.Contains(Path.GetFileName(filePath), viewModel.Status);
@@ -110,7 +140,7 @@ public class EmployeesViewModelTests
         try
         {
             var connection = ZkAttendanceDatabase.OpenAndEnsureCreated(":memory:");
-            var viewModel = new EmployeesViewModel(new EmployeeRepository(connection));
+            var viewModel = BuildViewModel(connection, new EmployeeRepository(connection));
 
             Core.Io.EmployeeExcelIO.Export(filePath, [new Employee { Id = 0, Name = "New Hire", BaseMonthlySalary = 15000m }]);
             viewModel.ImportFromExcel(filePath);

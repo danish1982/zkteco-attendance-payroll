@@ -64,22 +64,7 @@ public static class AllowanceCalculator
             breakfastTotal += employee.BreakfastAllowancePerDay;
             dinnerTotal += employee.DinnerAllowancePerDay;
 
-            // Normally 10:15am; relaxed to 10:45am if yesterday's last punch
-            // (clock-out) was at/after 10:30pm exactly. No previous-day data
-            // at all (period's first day, or a fully absent previous day)
-            // keeps the normal cutoff.
-            var cutoff = NormalCutoff;
-            if (byDay.TryGetValue(date.AddDays(-1), out var prevDayPunches) && prevDayPunches.Count > 0)
-            {
-                var prevClockOut = prevDayPunches[^1].PunchTime.TimeOfDay;
-                if (prevClockOut >= LateCheckoutThreshold)
-                {
-                    cutoff = RelaxedCutoff;
-                }
-            }
-
-            var clockIn = dayPunches[0].PunchTime.TimeOfDay;
-            if (clockIn < cutoff)
+            if (IsPunctual(date, byDay))
             {
                 punctualityDays++;
                 punctualityTotal += PunctualityBonusPerDay;
@@ -94,5 +79,33 @@ public static class AllowanceCalculator
             DinnerAllowanceTotal: dinnerTotal,
             PunctualityBonusDays: punctualityDays,
             PunctualityBonusTotal: punctualityTotal);
+    }
+
+    /// <summary>Normally 10:15am; relaxed to 10:45am if yesterday's last
+    /// punch (clock-out) was at/after 10:30pm exactly. No previous-day
+    /// data at all (period's first day, or a fully absent previous day)
+    /// keeps the normal cutoff. Exposed (not private) so
+    /// AttendanceDetailBuilder's per-day breakdown can reuse the exact
+    /// same rule - the detail view must never disagree with this
+    /// calculator's own PunctualityBonusDays total.</summary>
+    public static bool IsPunctual(DateOnly date, IReadOnlyDictionary<DateOnly, List<AttendancePunch>> byDay)
+    {
+        if (!byDay.TryGetValue(date, out var dayPunches) || dayPunches.Count == 0)
+        {
+            return false;
+        }
+
+        var cutoff = NormalCutoff;
+        if (byDay.TryGetValue(date.AddDays(-1), out var prevDayPunches) && prevDayPunches.Count > 0)
+        {
+            var prevClockOut = prevDayPunches[^1].PunchTime.TimeOfDay;
+            if (prevClockOut >= LateCheckoutThreshold)
+            {
+                cutoff = RelaxedCutoff;
+            }
+        }
+
+        var clockIn = dayPunches[0].PunchTime.TimeOfDay;
+        return clockIn < cutoff;
     }
 }

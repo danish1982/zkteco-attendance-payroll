@@ -11,8 +11,12 @@ public sealed class AttendancePunchRepository(SqliteConnection connection)
     /// targeting already has 75,000+ log entries, so row-by-row without a
     /// transaction would be far too slow). Idempotent: re-syncing the same
     /// punch (same employee, time, and source) is silently ignored thanks
-    /// to the UNIQUE constraint, so polling the device repeatedly is safe.</summary>
-    public void InsertMany(IEnumerable<AttendancePunch> punches)
+    /// to the UNIQUE constraint, so polling the device repeatedly is safe.
+    /// Returns how many rows were newly inserted (not already present) -
+    /// callers that re-run this defensively on every save (see
+    /// EmployeesViewModel's device-cache re-match) use this to tell the
+    /// user whether anything actually new was picked up.</summary>
+    public int InsertMany(IEnumerable<AttendancePunch> punches)
     {
         using var transaction = connection.BeginTransaction();
         using var command = connection.CreateCommand();
@@ -24,15 +28,17 @@ public sealed class AttendancePunchRepository(SqliteConnection connection)
         var punchTimeParam = command.Parameters.Add("@PunchTime", SqliteType.Text);
         var sourceParam = command.Parameters.Add("@Source", SqliteType.Text);
 
+        var inserted = 0;
         foreach (var punch in punches)
         {
             employeeIdParam.Value = punch.EmployeeId;
             punchTimeParam.Value = punch.PunchTime.ToString("o", CultureInfo.InvariantCulture);
             sourceParam.Value = punch.Source.ToString();
-            command.ExecuteNonQuery();
+            inserted += command.ExecuteNonQuery();
         }
 
         transaction.Commit();
+        return inserted;
     }
 
     /// <summary>All punches for one employee whose calendar date falls

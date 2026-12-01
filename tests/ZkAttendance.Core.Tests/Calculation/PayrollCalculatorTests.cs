@@ -234,4 +234,45 @@ public class PayrollCalculatorTests
 
         Assert.Equal(480, result.StandardDayMinutes);
     }
+
+    [Fact]
+    public void CalculatePeriod_AdvanceDatedInsidePeriod_DeductsFromFinalPay()
+    {
+        var employee = new Employee { Id = 8, Name = "Advance", BaseMonthlySalary = 30000m, Shift = StandardShift.ElevenHours };
+        var advances = new List<Advance> { new(1, employee.Id, new DateOnly(2026, 1, 10), 5000m, null) };
+
+        var result = PayrollCalculator.CalculatePeriod(
+            employee, [], new DateOnly(2026, 1, 1), new DateOnly(2026, 1, 30), new HashSet<DateOnly>(), advancesForEmployee: advances);
+
+        Assert.Equal(5000m, result.AdvancesTakenThisPeriod);
+        Assert.Equal(0m, result.AdvanceBalanceBeforePeriod);
+        Assert.Equal(result.FinalPay - 5000m, result.NetSalaryAfterAdvance);
+    }
+
+    [Fact]
+    public void CalculatePeriod_AdvanceDatedBeforePeriod_IsReferenceOnly_NotDeducted()
+    {
+        var employee = new Employee { Id = 9, Name = "Old advance", BaseMonthlySalary = 30000m, Shift = StandardShift.ElevenHours };
+        var advances = new List<Advance> { new(1, employee.Id, new DateOnly(2025, 12, 1), 4000m, "Previous balance") };
+
+        var result = PayrollCalculator.CalculatePeriod(
+            employee, [], new DateOnly(2026, 1, 1), new DateOnly(2026, 1, 30), new HashSet<DateOnly>(), advancesForEmployee: advances);
+
+        Assert.Equal(0m, result.AdvancesTakenThisPeriod);
+        Assert.Equal(4000m, result.AdvanceBalanceBeforePeriod);
+        Assert.Equal(result.FinalPay, result.NetSalaryAfterAdvance);
+    }
+
+    [Fact]
+    public void CalculatePeriod_NoAdvancesPassed_DefaultsToZero()
+    {
+        var employee = new Employee { Id = 10, Name = "No advances", BaseMonthlySalary = 30000m, Shift = StandardShift.ElevenHours };
+
+        var result = PayrollCalculator.CalculatePeriod(
+            employee, [], new DateOnly(2026, 1, 1), new DateOnly(2026, 1, 30), new HashSet<DateOnly>());
+
+        Assert.Equal(0m, result.AdvancesTakenThisPeriod);
+        Assert.Equal(0m, result.AdvanceBalanceBeforePeriod);
+        Assert.Equal(result.FinalPay, result.NetSalaryAfterAdvance);
+    }
 }
