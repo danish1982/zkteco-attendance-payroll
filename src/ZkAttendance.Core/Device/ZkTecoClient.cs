@@ -260,17 +260,32 @@ public sealed class ZkTecoClient : IDisposable
 
         // The device is signalling a multi-part reply (pyzk's
         // CMD_PREPARE_DATA response branch): this packet's payload is
-        // just a 4-byte size prefix - confirmed against a real device,
-        // where a READ_BUFFER reply for a 65472-byte chunk request came
-        // back exactly this way, with that same 65472 as the prefix. The
-        // real payload is that many more RAW bytes immediately following
-        // on the wire (no TCP wrapper of their own), capped off by a
-        // trailing 16-byte TCP-wrapped ACK_OK confirming the transfer
-        // completed - read and validate both before treating this as a
-        // normal, successful reply.
-        var continuationSize = BinaryPrimitives.ReadInt32LittleEndian(packet.Payload.AsSpan(0, 4));
-        Log($"  multi-part signal: reading {continuationSize} continuation byte(s)");
-        var continuation = await ReadExactlyAsync(continuationSize, ct);
+        // just a 4-byte size prefix. First real-device attempt at this
+        // assumed the real payload followed as that many RAW bytes with
+        // no wrapper of their own - WRONG, confirmed by a second
+        // real-device trace: that produced "Invalid TCP wrapper (bad
+        // magic bytes) - got 0000000000000000" exactly 16 bytes before
+        // the true end of the real data (consistent with treating a
+        // wrapped packet's own 16-byte header as if it were payload). The
+        // real structure is pyzk's own `__recieve_tcp_data`: the data
+        // arrives as a perfectly normal SECOND TCP-wrapped packet (command
+        // CMD_DATA), THEN a trailing 16-byte ACK_OK confirming the
+        // transfer completed - just reuse ReadOnePacketAsync for it, same
+        // as every other packet; its own wrapper already says exactly how
+        // many bytes to read, no need to trust the signal's size prefix
+        // for framing (only as a cross-check).
+        var expectedSize = BinaryPrimitives.ReadInt32LittleEndian(packet.Payload.AsSpan(0, 4));
+        Log($"  multi-part signal: expecting a DATA packet carrying {expectedSize} byte(s)");
+
+        var dataPacket = await ReadOnePacketAsync(ct);
+        Log($"  multi-part data packet: {ZkCommand.Describe(dataPacket.Command)} len={dataPacket.Payload.Length}" +
+            (dataPacket.Payload.Length != expectedSize ? $" (expected {expectedSize}!)" : ""));
+        if (dataPacket.Command != ZkCommand.Data)
+        {
+            throw new ZkProtocolException(
+                $"Expected a DATA packet after the multi-part signal, got {ZkCommand.Describe(dataPacket.Command)}. " +
+                $"Recent trace:\n{string.Join('\n', _log.TakeLast(15))}");
+        }
 
         var trailer = await ReadOnePacketAsync(ct);
         Log($"  multi-part trailer: {ZkCommand.Describe(trailer.Command)} len={trailer.Payload.Length}");
@@ -282,9 +297,9 @@ public sealed class ZkTecoClient : IDisposable
         }
 
         // The transfer as a whole succeeded - report it as an ack with
-        // the real (continuation) payload, so callers' IsAck() checks see
+        // the real data packet's payload, so callers' IsAck() checks see
         // this as the success it actually is rather than a raw 1500.
-        return packet with { Command = ZkCommand.AckOk, Payload = continuation };
+        return packet with { Command = ZkCommand.AckOk, Payload = dataPacket.Payload };
     }
 
     private async Task<ZkPacket> ReadOnePacketAsync(CancellationToken ct)

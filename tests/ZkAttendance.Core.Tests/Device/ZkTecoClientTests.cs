@@ -155,11 +155,15 @@ public class ZkTecoClientTests
     public async Task GetAttendanceLogsAsync_ReadBufferMultiPartContinuation_ParsesTheRecord()
     {
         // Reproduces exactly what Danish's real TX628 sent back for a
-        // READ_BUFFER chunk request: a packet whose command is literally
-        // PREPARE_DATA (reused as a "more data follows" signal, not an
-        // error) carrying a 4-byte continuation size, then that many raw
-        // bytes with no wrapper of their own, then a trailing ACK_OK
-        // packet confirming the transfer completed.
+        // READ_BUFFER chunk request, confirmed over TWO real-device
+        // attempts: a packet whose command is literally PREPARE_DATA
+        // (reused as a "more data follows" signal, not an error) carrying
+        // a 4-byte size prefix, then the real data as a perfectly normal
+        // SECOND wrapped packet (command DATA), then a trailing ACK_OK
+        // packet confirming the transfer completed. (A first attempt at
+        // this assumed raw unwrapped bytes instead of a second wrapped
+        // packet - wrong, and a real trace caught it exactly 16 bytes
+        // short of the true end.)
         var recordBytes = Convert.FromHexString("10000000" + "07000000d534e2310100000063000000"); // 20 bytes
         var prepareReplyPayload = new byte[5];
         prepareReplyPayload[0] = 1;
@@ -178,11 +182,7 @@ public class ZkTecoClientTests
                 case ZkCommand.PrepareBuffer:
                     return ZkPacketCodec.BuildCommand(ZkCommand.AckOk, SessionId, ref serverReplyId, prepareReplyPayload);
                 case ZkCommand.ReadBuffer:
-                    var sizePrefix = new byte[4];
-                    BinaryPrimitives.WriteInt32LittleEndian(sizePrefix, recordBytes.Length);
-                    var sizePacket = ZkPacketCodec.BuildCommand(ZkCommand.PrepareData, SessionId, ref serverReplyId, sizePrefix);
-                    var trailerPacket = ZkPacketCodec.BuildCommand(ZkCommand.AckOk, SessionId, ref serverReplyId, Array.Empty<byte>());
-                    return sizePacket.Concat(recordBytes).Concat(trailerPacket).ToArray();
+                    return BuildMultiPartReply(recordBytes, ref serverReplyId);
                 case ZkCommand.FreeData:
                     return ZkPacketCodec.BuildCommand(ZkCommand.AckOk, SessionId, ref serverReplyId, Array.Empty<byte>());
                 default:
@@ -195,6 +195,21 @@ public class ZkTecoClientTests
 
         Assert.Single(records);
         Assert.Equal("7", records[0].DeviceUserId);
+    }
+
+    /// <summary>Builds the three-packet multi-part reply sequence a real
+    /// READ_BUFFER request gets: a size-prefix signal packet (command
+    /// PREPARE_DATA), the real data as a normal wrapped packet (command
+    /// DATA), and a trailing ACK_OK - all concatenated as the raw bytes
+    /// to write back for one request.</summary>
+    private static byte[] BuildMultiPartReply(byte[] data, ref ushort serverReplyId)
+    {
+        var sizePrefix = new byte[4];
+        BinaryPrimitives.WriteInt32LittleEndian(sizePrefix, data.Length);
+        var signalPacket = ZkPacketCodec.BuildCommand(ZkCommand.PrepareData, SessionId, ref serverReplyId, sizePrefix);
+        var dataPacket = ZkPacketCodec.BuildCommand(ZkCommand.Data, SessionId, ref serverReplyId, data);
+        var trailerPacket = ZkPacketCodec.BuildCommand(ZkCommand.AckOk, SessionId, ref serverReplyId, Array.Empty<byte>());
+        return signalPacket.Concat(dataPacket).Concat(trailerPacket).ToArray();
     }
 
     /// <summary>pyzk's <c>MAX_CHUNK</c> for TCP is 0xFFC0 (65,472) bytes -
@@ -239,12 +254,7 @@ public class ZkTecoClientTests
                     var start = BinaryPrimitives.ReadInt32LittleEndian(request.Payload.AsSpan(0, 4));
                     var size = BinaryPrimitives.ReadInt32LittleEndian(request.Payload.AsSpan(4, 4));
                     var chunk = fullBlob.AsSpan(start, size).ToArray();
-
-                    var sizePrefix = new byte[4];
-                    BinaryPrimitives.WriteInt32LittleEndian(sizePrefix, chunk.Length);
-                    var sizePacket = ZkPacketCodec.BuildCommand(ZkCommand.PrepareData, SessionId, ref serverReplyId, sizePrefix);
-                    var trailerPacket = ZkPacketCodec.BuildCommand(ZkCommand.AckOk, SessionId, ref serverReplyId, Array.Empty<byte>());
-                    return sizePacket.Concat(chunk).Concat(trailerPacket).ToArray();
+                    return BuildMultiPartReply(chunk, ref serverReplyId);
                 case ZkCommand.FreeData:
                     return ZkPacketCodec.BuildCommand(ZkCommand.AckOk, SessionId, ref serverReplyId, Array.Empty<byte>());
                 default:
