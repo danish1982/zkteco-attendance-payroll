@@ -28,7 +28,8 @@
             </DataGrid.Columns>
         </DataGrid>
 
-        <StackPanel Grid.Row="1" Grid.Column="2" Spacing="8">
+        <ScrollViewer Grid.Row="1" Grid.Column="2" VerticalScrollBarVisibility="Auto">
+        <StackPanel Spacing="8">
             <TextBlock Text="Employee details" FontWeight="Bold" FontSize="16" />
 
             <TextBlock Text="Name" />
@@ -73,6 +74,7 @@
 
             <TextBlock Text="{Binding Status}" Foreground="Gray" TextWrapping="Wrap" />
         </StackPanel>
+        </ScrollViewer>
 
     </Grid>
 </UserControl>
