@@ -139,7 +139,7 @@ public sealed class ZkTecoClient : IDisposable
         BinaryPrimitives.WriteInt32LittleEndian(requestPayload.AsSpan(3, 4), 0);
         BinaryPrimitives.WriteInt32LittleEndian(requestPayload.AsSpan(7, 4), 0);
 
-        var prepareReply = await SendCommandAsync(ZkCommand.PrepareData, requestPayload, ct);
+        var prepareReply = await SendCommandAsync(ZkCommand.PrepareBuffer, requestPayload, ct);
 
         if (prepareReply.Command == ZkCommand.Data)
         {
@@ -149,16 +149,18 @@ public sealed class ZkTecoClient : IDisposable
         if (!ZkCommand.IsAck(prepareReply.Command))
         {
             throw new ZkProtocolException(
-                $"Device rejected PREPARE_DATA for command {command} " +
-                $"(response code {ZkCommand.Describe(prepareReply.Command)}, payload: {ToHex(prepareReply.Payload)}).");
+                $"Device rejected PREPARE_BUFFER for command {command} " +
+                $"(response code {ZkCommand.Describe(prepareReply.Command)}, payload: {ToHex(prepareReply.Payload)}). " +
+                $"{DescribeLastDeviceSizes()}");
         }
 
         if (prepareReply.Payload.Length < 5)
         {
             throw new ZkProtocolException(
-                $"PREPARE_DATA reply too short to contain a buffer size " +
+                $"PREPARE_BUFFER reply too short to contain a buffer size " +
                 $"(response code {ZkCommand.Describe(prepareReply.Command)}, payload: {ToHex(prepareReply.Payload)} - " +
-                $"{prepareReply.Payload.Length} byte(s), need at least 5).");
+                $"{prepareReply.Payload.Length} byte(s), need at least 5). " +
+                $"Request payload sent was: {ToHex(requestPayload)}. {DescribeLastDeviceSizes()}");
         }
 
         var totalSize = BinaryPrimitives.ReadInt32LittleEndian(prepareReply.Payload.AsSpan(1, 4));
@@ -235,6 +237,10 @@ public sealed class ZkTecoClient : IDisposable
     }
 
     private static string ToHex(byte[] bytes) => bytes.Length == 0 ? "(empty)" : Convert.ToHexString(bytes);
+
+    private string DescribeLastDeviceSizes() => LastDeviceSizes is { } sizes
+        ? $"GET_FREE_SIZES reported {sizes.Records} record(s), {sizes.Users} user(s)."
+        : "GET_FREE_SIZES did not return usable data either.";
 
     public void Dispose() => _stream.Dispose();
 }

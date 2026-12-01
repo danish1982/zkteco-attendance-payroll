@@ -75,7 +75,7 @@ public class ZkTecoClientTests
         {
             ZkCommand.ConnectRequest => (ZkCommand.AckOk, Array.Empty<byte>()),
             ZkCommand.GetFreeSizes => (ZkCommand.AckOk, BuildFreeSizesPayload(records: 1)),
-            ZkCommand.PrepareData => (ZkCommand.Data, blob), // fits in one packet - no chunked read needed
+            ZkCommand.PrepareBuffer => (ZkCommand.Data, blob), // fits in one packet - no chunked read needed
             _ => throw new InvalidOperationException($"Unexpected command {request.Command}"),
         }, SessionId);
 
@@ -89,7 +89,7 @@ public class ZkTecoClientTests
     }
 
     [Fact]
-    public async Task GetAttendanceLogsAsync_AlwaysSendsGetFreeSizesBeforePrepareData()
+    public async Task GetAttendanceLogsAsync_AlwaysSendsGetFreeSizesBeforePrepareBuffer()
     {
         // Real-device testing found that skipping GET_FREE_SIZES makes the
         // device ack PREPARE_DATA with zero bytes instead of real data -
@@ -101,14 +101,14 @@ public class ZkTecoClientTests
         {
             ZkCommand.ConnectRequest => (ZkCommand.AckOk, Array.Empty<byte>()),
             ZkCommand.GetFreeSizes => Record(callOrder, "GetFreeSizes", (ZkCommand.AckOk, BuildFreeSizesPayload(records: 1))),
-            ZkCommand.PrepareData => Record(callOrder, "PrepareData", (ZkCommand.Data, blob)),
+            ZkCommand.PrepareBuffer => Record(callOrder, "PrepareBuffer", (ZkCommand.Data, blob)),
             _ => throw new InvalidOperationException($"Unexpected command {request.Command}"),
         }, SessionId);
 
         using var client = await ZkTecoClient.ConnectAsync("127.0.0.1", device.Port);
         await client.GetAttendanceLogsAsync();
 
-        Assert.Equal(["GetFreeSizes", "PrepareData"], callOrder);
+        Assert.Equal(["GetFreeSizes", "PrepareBuffer"], callOrder);
     }
 
     private static (ushort, byte[]) Record(List<string> callOrder, string name, (ushort Command, byte[] Payload) response)
@@ -136,7 +136,7 @@ public class ZkTecoClientTests
         {
             ZkCommand.ConnectRequest => (ZkCommand.AckOk, Array.Empty<byte>()),
             ZkCommand.GetFreeSizes => (ZkCommand.AckOk, BuildFreeSizesPayload(records: 1)),
-            ZkCommand.PrepareData => (ZkCommand.AckOk, prepareReplyPayload),
+            ZkCommand.PrepareBuffer => (ZkCommand.AckOk, prepareReplyPayload),
             ZkCommand.ReadBuffer => (ZkCommand.AckData, blob),
             ZkCommand.FreeData => HandleFreeData(),
             _ => throw new InvalidOperationException($"Unexpected command {request.Command}"),
