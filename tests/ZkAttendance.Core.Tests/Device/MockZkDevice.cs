@@ -7,9 +7,12 @@ namespace ZkAttendance.Core.Tests.Device;
 /// <summary>A tiny scripted TCP server standing in for a real ZKTeco
 /// device, so ZkTecoClient's handshake/read-with-buffer sequencing can be
 /// tested against real socket I/O (partial reads included) without
-/// needing actual hardware. `handler` receives each parsed request and
-/// returns the response command/payload to send back - callers script
-/// device behavior per test rather than this class guessing at it.</summary>
+/// needing actual hardware. The tuple-returning constructor covers most
+/// tests (one wrapped packet in, one wrapped packet out); the raw-bytes
+/// constructor exists for scripting ZkTecoClient's multi-part
+/// continuation handling, where a single logical reply spans a wrapped
+/// packet, then raw unwrapped bytes, then another wrapped packet - more
+/// than the tuple form can express.</summary>
 internal sealed class MockZkDevice : IAsyncDisposable
 {
     private readonly TcpListener _listener;
@@ -23,16 +26,33 @@ internal sealed class MockZkDevice : IAsyncDisposable
         _listener = new TcpListener(IPAddress.Loopback, 0);
         _listener.Start();
         Port = ((IPEndPoint)_listener.LocalEndpoint).Port;
-        _serverTask = RunAsync(handler, sessionId, _cts.Token);
+        _serverTask = RunAsync(request =>
+        {
+            var replyId = _nextReplyId;
+            var (responseCommand, responsePayload) = handler(request);
+            var responsePacket = ZkPacketCodec.BuildCommand(responseCommand, sessionId, ref replyId, responsePayload);
+            _nextReplyId = replyId;
+            return responsePacket;
+        }, _cts.Token);
     }
 
-    private async Task RunAsync(Func<ZkPacket, (ushort, byte[])> handler, ushort sessionId, CancellationToken ct)
+    public MockZkDevice(Func<ZkPacket, byte[]> rawHandler, ushort sessionId = 1)
+    {
+        _ = sessionId; // raw handler builds its own packets, so it owns session/reply ids itself
+        _listener = new TcpListener(IPAddress.Loopback, 0);
+        _listener.Start();
+        Port = ((IPEndPoint)_listener.LocalEndpoint).Port;
+        _serverTask = RunAsync(rawHandler, _cts.Token);
+    }
+
+    private ushort _nextReplyId;
+
+    private async Task RunAsync(Func<ZkPacket, byte[]> rawHandler, CancellationToken ct)
     {
         try
         {
             using var client = await _listener.AcceptTcpClientAsync(ct);
             using var stream = client.GetStream();
-            ushort replyId = 0;
 
             while (!ct.IsCancellationRequested)
             {
@@ -55,9 +75,8 @@ internal sealed class MockZkDevice : IAsyncDisposable
                 var inner = await ReadExactlyAsync(stream, length.Value, ct);
                 var request = ZkPacketCodec.ParseInner(inner);
 
-                var (responseCommand, responsePayload) = handler(request);
-                var responsePacket = ZkPacketCodec.BuildCommand(responseCommand, sessionId, ref replyId, responsePayload);
-                await stream.WriteAsync(responsePacket, ct);
+                var responseBytes = rawHandler(request);
+                await stream.WriteAsync(responseBytes, ct);
             }
         }
         catch (OperationCanceledException)

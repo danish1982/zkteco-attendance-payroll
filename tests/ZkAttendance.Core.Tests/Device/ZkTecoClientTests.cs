@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using ZkAttendance.Core.Device;
 
 namespace ZkAttendance.Core.Tests.Device;
@@ -16,7 +17,7 @@ public class ZkTecoClientTests
     private static byte[] BuildFreeSizesPayload(int records)
     {
         var payload = new byte[80];
-        System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(payload.AsSpan(8 * 4, 4), records);
+        BinaryPrimitives.WriteInt32LittleEndian(payload.AsSpan(8 * 4, 4), records);
         return payload;
     }
 
@@ -148,5 +149,51 @@ public class ZkTecoClientTests
         Assert.Single(records);
         Assert.Equal("7", records[0].DeviceUserId);
         Assert.True(freeDataSent);
+    }
+
+    [Fact]
+    public async Task GetAttendanceLogsAsync_ReadBufferMultiPartContinuation_ParsesTheRecord()
+    {
+        // Reproduces exactly what Danish's real TX628 sent back for a
+        // READ_BUFFER chunk request: a packet whose command is literally
+        // PREPARE_DATA (reused as a "more data follows" signal, not an
+        // error) carrying a 4-byte continuation size, then that many raw
+        // bytes with no wrapper of their own, then a trailing ACK_OK
+        // packet confirming the transfer completed.
+        var recordBytes = Convert.FromHexString("10000000" + "07000000d534e2310100000063000000"); // 20 bytes
+        var prepareReplyPayload = new byte[5];
+        prepareReplyPayload[0] = 1;
+        BinaryPrimitives.WriteInt32LittleEndian(prepareReplyPayload.AsSpan(1, 4), recordBytes.Length);
+
+        ushort serverReplyId = 0;
+
+        await using var device = new MockZkDevice(request =>
+        {
+            switch (request.Command)
+            {
+                case ZkCommand.ConnectRequest:
+                    return ZkPacketCodec.BuildCommand(ZkCommand.AckOk, SessionId, ref serverReplyId, Array.Empty<byte>());
+                case ZkCommand.GetFreeSizes:
+                    return ZkPacketCodec.BuildCommand(ZkCommand.AckOk, SessionId, ref serverReplyId, BuildFreeSizesPayload(records: 1));
+                case ZkCommand.PrepareBuffer:
+                    return ZkPacketCodec.BuildCommand(ZkCommand.AckOk, SessionId, ref serverReplyId, prepareReplyPayload);
+                case ZkCommand.ReadBuffer:
+                    var sizePrefix = new byte[4];
+                    BinaryPrimitives.WriteInt32LittleEndian(sizePrefix, recordBytes.Length);
+                    var sizePacket = ZkPacketCodec.BuildCommand(ZkCommand.PrepareData, SessionId, ref serverReplyId, sizePrefix);
+                    var trailerPacket = ZkPacketCodec.BuildCommand(ZkCommand.AckOk, SessionId, ref serverReplyId, Array.Empty<byte>());
+                    return sizePacket.Concat(recordBytes).Concat(trailerPacket).ToArray();
+                case ZkCommand.FreeData:
+                    return ZkPacketCodec.BuildCommand(ZkCommand.AckOk, SessionId, ref serverReplyId, Array.Empty<byte>());
+                default:
+                    throw new InvalidOperationException($"Unexpected command {request.Command}");
+            }
+        });
+
+        using var client = await ZkTecoClient.ConnectAsync("127.0.0.1", device.Port);
+        var records = await client.GetAttendanceLogsAsync();
+
+        Assert.Single(records);
+        Assert.Equal("7", records[0].DeviceUserId);
     }
 }

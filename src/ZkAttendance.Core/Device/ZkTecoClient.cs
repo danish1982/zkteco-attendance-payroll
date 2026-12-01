@@ -213,6 +213,41 @@ public sealed class ZkTecoClient : IDisposable
 
     private async Task<ZkPacket> ReadPacketAsync(CancellationToken ct)
     {
+        var packet = await ReadOnePacketAsync(ct);
+
+        if (packet.Command != ZkCommand.PrepareData || packet.Payload.Length < 4)
+        {
+            return packet;
+        }
+
+        // The device is signalling a multi-part reply (pyzk's
+        // CMD_PREPARE_DATA response branch): this packet's payload is
+        // just a 4-byte size prefix - confirmed against a real device,
+        // where a READ_BUFFER reply for a 65472-byte chunk request came
+        // back exactly this way, with that same 65472 as the prefix. The
+        // real payload is that many more RAW bytes immediately following
+        // on the wire (no TCP wrapper of their own), capped off by a
+        // trailing 16-byte TCP-wrapped ACK_OK confirming the transfer
+        // completed - read and validate both before treating this as a
+        // normal, successful reply.
+        var continuationSize = BinaryPrimitives.ReadInt32LittleEndian(packet.Payload.AsSpan(0, 4));
+        var continuation = await ReadExactlyAsync(continuationSize, ct);
+
+        var trailer = await ReadOnePacketAsync(ct);
+        if (trailer.Command != ZkCommand.AckOk)
+        {
+            throw new ZkProtocolException(
+                $"Multi-part transfer did not end with ACK_OK (got {ZkCommand.Describe(trailer.Command)}).");
+        }
+
+        // The transfer as a whole succeeded - report it as an ack with
+        // the real (continuation) payload, so callers' IsAck() checks see
+        // this as the success it actually is rather than a raw 1500.
+        return packet with { Command = ZkCommand.AckOk, Payload = continuation };
+    }
+
+    private async Task<ZkPacket> ReadOnePacketAsync(CancellationToken ct)
+    {
         var wrapper = await ReadExactlyAsync(8, ct);
         var length = ZkPacketCodec.TryReadTcpWrapperLength(wrapper)
             ?? throw new ZkProtocolException("Invalid TCP wrapper (bad magic bytes).");
