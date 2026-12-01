@@ -34,6 +34,16 @@ public static class ZkCommand
 
     public const ushort AttendanceLogRequest = 13;
 
+    /// <summary>pyzk's get_users() request command - "Read some
+    /// fingerprint template or some kind of data entirely" (pyzk's own
+    /// comment, despite the name - this is the enrolled-user list, not
+    /// fingerprint templates, when paired with fct=FctUser).</summary>
+    public const ushort UserTempRequest = 9;
+
+    /// <summary>The "function type" pyzk passes as read_with_buffer's
+    /// `fct` parameter when requesting the user list specifically.</summary>
+    public const ushort FctUser = 5;
+
     /// <summary>"Obtain machine's condition, like user recording number
     /// and so on" (pyzk's own comment). Sent with an empty payload before
     /// every attendance-log read - per pyzk's get_attendance(), which
@@ -67,6 +77,7 @@ public static class ZkCommand
         PrepareBuffer => "PREPARE_BUFFER",
         ReadBuffer => "READ_BUFFER",
         GetFreeSizes => "GET_FREE_SIZES",
+        UserTempRequest => "USERTEMP_RRQ",
         _ => "unknown",
     } + $" ({command})";
 }

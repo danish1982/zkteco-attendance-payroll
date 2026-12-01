@@ -153,6 +153,58 @@ public sealed class ZkTecoClient : IDisposable
         return RecordFormat;
     }
 
+    /// <summary>Fallback only, same spirit as <see cref="RecordFormat"/> -
+    /// used if GET_FREE_SIZES doesn't return a usable user count or the
+    /// division doesn't land on one of the three known formats.</summary>
+    public UserRecordFormat UserFormat { get; set; } = UserRecordFormat.SeventyTwoByte;
+
+    /// <summary>Port of pyzk's get_users(): depends on read_sizes() the
+    /// same way get_attendance() does (populates LastDeviceSizes.Users),
+    /// short-circuits to an empty list if the device reports zero users
+    /// (matches pyzk's own behavior - it doesn't even attempt the buffered
+    /// read in that case), and auto-detects the record format from the
+    /// device's own reported user count the same way attendance records
+    /// do, rather than guessing.</summary>
+    public async Task<IReadOnlyList<DeviceUser>> GetUsersAsync(CancellationToken ct = default)
+    {
+        LastDeviceSizes = await ReadSizesAsync(ct);
+
+        if (LastDeviceSizes is not { Users: > 0 })
+        {
+            return Array.Empty<DeviceUser>();
+        }
+
+        var blob = await ReadWithBufferAsync(ZkCommand.UserTempRequest, ct, fct: ZkCommand.FctUser);
+
+        if (blob.Length < 4)
+        {
+            return Array.Empty<DeviceUser>();
+        }
+
+        var effectiveFormat = DetermineUserFormat(blob.Length - 4);
+        return DeviceUserParser.ParseAll(blob.AsSpan(4), effectiveFormat);
+    }
+
+    private UserRecordFormat DetermineUserFormat(int usersByteLength)
+    {
+        if (LastDeviceSizes is { Users: > 0 } sizes && usersByteLength % sizes.Users == 0)
+        {
+            var size = usersByteLength / sizes.Users;
+            if (size is 28 or 72 or 120)
+            {
+                Log($"  user format auto-detected: {size} bytes/user ({usersByteLength} data byte(s) / {sizes.Users} reported user(s))");
+                return (UserRecordFormat)size;
+            }
+            Log($"  user format auto-detect: {usersByteLength}/{sizes.Users} = {size} bytes/user, not a known format - using configured UserFormat ({UserFormat})");
+        }
+        else
+        {
+            Log("  user format auto-detect: no usable device-reported user count - using configured UserFormat " + UserFormat);
+        }
+
+        return UserFormat;
+    }
+
     /// <summary>Port of pyzk's read_sizes(): CMD_GET_FREE_SIZES, empty
     /// payload, reply parsed as 20 native (little-endian in practice) 4-
     /// byte ints - see DeviceSizes for which indices map to which field.
@@ -183,16 +235,18 @@ public sealed class ZkTecoClient : IDisposable
     }
 
     /// <summary>Port of pyzk's read_with_buffer: asks the device to prepare
-    /// a (possibly large) reply for `command`, then either takes it
-    /// directly (small replies arrive as one CMD_DATA packet) or pulls it
-    /// in MaxChunkBytes-sized pieces via CMD_READ_BUFFER, releasing the
+    /// a (possibly large) reply for `command` (with an optional `fct`
+    /// "function type" - e.g. ZkCommand.FctUser for the user list, 0 for
+    /// everything else so far), then either takes it directly (small
+    /// replies arrive as one CMD_DATA packet) or pulls it in
+    /// MaxChunkBytes-sized pieces via CMD_READ_BUFFER, releasing the
     /// device's buffer with CMD_FREE_DATA once done.</summary>
-    private async Task<byte[]> ReadWithBufferAsync(ushort command, CancellationToken ct)
+    private async Task<byte[]> ReadWithBufferAsync(ushort command, CancellationToken ct, ushort fct = 0)
     {
-        var requestPayload = new byte[11]; // pack('<bhii', 1, command, fct=0, ext=0)
+        var requestPayload = new byte[11]; // pack('<bhii', 1, command, fct, ext=0)
         requestPayload[0] = 1;
         BinaryPrimitives.WriteInt16LittleEndian(requestPayload.AsSpan(1, 2), (short)command);
-        BinaryPrimitives.WriteInt32LittleEndian(requestPayload.AsSpan(3, 4), 0);
+        BinaryPrimitives.WriteInt32LittleEndian(requestPayload.AsSpan(3, 4), fct);
         BinaryPrimitives.WriteInt32LittleEndian(requestPayload.AsSpan(7, 4), 0);
 
         var prepareReply = await SendCommandAsync(ZkCommand.PrepareBuffer, requestPayload, ct);

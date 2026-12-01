@@ -51,12 +51,17 @@ via `dotnet publish -r win-x64 --self-contained`.
 - `src/ZkAttendance.Core` - business logic (ZKTeco protocol client, SQLite
   data access, payroll calculation). Zero UI dependency.
 - `src/ZkAttendance.App` - the Avalonia desktop app, three tabs: Employees
-  (add/edit, including the per-employee allowances and shift/category),
-  Device Sync (connects to the real device and pulls attendance logs,
-  matching punches to employees by Device Enroll Id), and Payroll (pick an
-  employee and a period, manage that employee's holiday dates, and run the
-  full `PayrollResult` breakdown including allowances and the punctuality
-  bonus). Real data lives in `attendance.db` next to the executable.
+  (add/edit, including the per-employee allowances and shift/category, plus
+  Export to Excel / Import from Excel for bulk editing - import matches
+  existing employees by Id to update them, otherwise inserts a new one),
+  Device Sync (connects to the real device, pulls attendance logs and
+  matches punches to employees by Device Enroll Id, and can also import
+  the device's own enrolled user list straight into new Employee rows -
+  name + Device Enroll Id only, salary/allowances still set by hand
+  afterward), and Payroll (pick an employee and a period, manage that
+  employee's holiday dates, and run the full `PayrollResult` breakdown
+  including allowances and the punctuality bonus). Real data lives in
+  `attendance.db` next to the executable.
 - `tests/ZkAttendance.Core.Tests` - xUnit tests for Core, including the
   ZKTeco protocol client tested against a mock TCP server (the real device
   isn't reachable from this sandbox).

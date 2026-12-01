@@ -93,6 +93,65 @@ public partial class DeviceSyncViewModel : ObservableObject
         }
     }
 
+    [RelayCommand]
+    private async Task ImportEmployeesAsync()
+    {
+        IsSyncing = true;
+        Status = $"Connecting to {Host}:{Port}...";
+        ZkTecoClient? client = null;
+
+        try
+        {
+            client = await ZkTecoClient.ConnectAsync(Host, (int)Port, (int)CommKey);
+
+            Status = "Connected - downloading employee list...";
+            var users = await client.GetUsersAsync();
+            await client.DisconnectAsync();
+
+            var existingDeviceIds = _employeeRepository.GetAll()
+                .Where(e => !string.IsNullOrEmpty(e.DeviceEnrollId))
+                .Select(e => e.DeviceEnrollId!)
+                .ToHashSet();
+
+            var created = 0;
+            var skipped = 0;
+            foreach (var user in users)
+            {
+                if (existingDeviceIds.Contains(user.EffectiveId))
+                {
+                    skipped++;
+                    continue;
+                }
+
+                // Identity only (name + device id) - salary, allowances,
+                // category etc. are deliberately left at their defaults
+                // for Danish to fill in afterward on the Employees tab.
+                _employeeRepository.Insert(new Employee
+                {
+                    Id = 0,
+                    Name = string.IsNullOrWhiteSpace(user.Name) ? $"Device user {user.EffectiveId}" : user.Name,
+                    DeviceEnrollId = user.EffectiveId,
+                    BaseMonthlySalary = 0m,
+                });
+                created++;
+            }
+
+            var logFile = WriteDiagnosticLog(client);
+            Status = $"Imported {created} new employee(s) from {users.Count} device user(s) ({skipped} already had a matching employee). " +
+                     $"Go set salary/allowances for the new ones on the Employees tab. Log: {logFile}";
+        }
+        catch (Exception ex)
+        {
+            var logFile = WriteDiagnosticLog(client);
+            Status = $"Import failed: {ex.Message} Log: {logFile}";
+        }
+        finally
+        {
+            client?.Dispose();
+            IsSyncing = false;
+        }
+    }
+
     /// <summary>A UI TextBlock isn't a reasonable place for a multi-chunk
     /// packet trace (the real device's attendance log can take ~19 chunk
     /// round trips) - writes it to a timestamped file next to

@@ -12,12 +12,20 @@ public class ZkTecoClientTests
     private const ushort SessionId = 1;
 
     /// <summary>Builds a realistic CMD_GET_FREE_SIZES reply payload (80
-    /// bytes, 20 little-endian ints) with just Records (field index 8)
-    /// set - matches the field layout read_sizes() confirmed from pyzk.</summary>
-    private static byte[] BuildFreeSizesPayload(int records)
+    /// bytes, 20 little-endian ints) with just Users (field index 4)
+    /// and/or Records (field index 8) set - matches the field layout
+    /// read_sizes() confirmed from pyzk.</summary>
+    private static byte[] BuildFreeSizesPayload(int? users = null, int? records = null)
     {
         var payload = new byte[80];
-        BinaryPrimitives.WriteInt32LittleEndian(payload.AsSpan(8 * 4, 4), records);
+        if (users is { } u)
+        {
+            BinaryPrimitives.WriteInt32LittleEndian(payload.AsSpan(4 * 4, 4), u);
+        }
+        if (records is { } r)
+        {
+            BinaryPrimitives.WriteInt32LittleEndian(payload.AsSpan(8 * 4, 4), r);
+        }
         return payload;
     }
 
@@ -323,5 +331,87 @@ public class ZkTecoClientTests
         Assert.Equal(2, parsed.Count);
         Assert.Equal("7", parsed[0].DeviceUserId);
         Assert.Equal("7", parsed[1].DeviceUserId);
+    }
+
+    [Fact]
+    public async Task GetUsersAsync_NoUsersReported_ReturnsEmpty_NoBufferedReadAttempted()
+    {
+        // Matches pyzk's own get_users() short-circuit: it doesn't even
+        // attempt the buffered read when the device reports zero users.
+        await using var device = new MockZkDevice(request => request.Command switch
+        {
+            ZkCommand.ConnectRequest => (ZkCommand.AckOk, Array.Empty<byte>()),
+            ZkCommand.GetFreeSizes => (ZkCommand.AckOk, BuildFreeSizesPayload(users: 0)),
+            _ => throw new InvalidOperationException($"Unexpected command {request.Command} - should have short-circuited."),
+        }, SessionId);
+
+        using var client = await ZkTecoClient.ConnectAsync("127.0.0.1", device.Port);
+        var users = await client.GetUsersAsync();
+
+        Assert.Empty(users);
+    }
+
+    [Fact]
+    public async Task GetUsersAsync_SmallBlobReturnedDirectly_AutoDetectsFormat_ParsesTheUser()
+    {
+        var oneUser = Convert.FromHexString(
+            "07000000000000000000004661697a616e00000000000000000000000000000000000000000000000000000000000000313031000000000000000000000000000000000000000000"); // 72 bytes, DeviceUser uid=7 "Faizan" user_id="101"
+        var header = new byte[4];
+        var blob = header.Concat(oneUser).ToArray(); // 76 bytes total
+
+        await using var device = new MockZkDevice(request => request.Command switch
+        {
+            ZkCommand.ConnectRequest => (ZkCommand.AckOk, Array.Empty<byte>()),
+            ZkCommand.GetFreeSizes => (ZkCommand.AckOk, BuildFreeSizesPayload(users: 1)),
+            ZkCommand.PrepareBuffer => (ZkCommand.Data, blob), // fits in one packet - no chunked read needed
+            _ => throw new InvalidOperationException($"Unexpected command {request.Command}"),
+        }, SessionId);
+
+        using var client = await ZkTecoClient.ConnectAsync("127.0.0.1", device.Port);
+        // UserFormat deliberately left at its SeventyTwoByte default here
+        // to confirm the "happy path" still works when auto-detect and
+        // the configured fallback agree - the next test confirms
+        // auto-detect actually overrides a WRONG configured default.
+        var users = await client.GetUsersAsync();
+
+        Assert.Single(users);
+        Assert.Equal(7, users[0].Uid);
+        Assert.Equal("Faizan", users[0].Name);
+        Assert.Equal("101", users[0].EffectiveId);
+    }
+
+    [Fact]
+    public async Task GetUsersAsync_ChunkedViaMultiPartReply_AutoDetectsFormatOverridingWrongDefault()
+    {
+        var oneUser = Convert.FromHexString(
+            "65000000000000004a6f686e20446f65000000000001000065000000"); // 28 bytes, uid=101, "John Doe", user_id=101
+        var header = new byte[4];
+        var blob = header.Concat(oneUser).ToArray(); // 32 bytes total
+
+        var prepareReplyPayload = new byte[5];
+        prepareReplyPayload[0] = 1;
+        BinaryPrimitives.WriteInt32LittleEndian(prepareReplyPayload.AsSpan(1, 4), blob.Length);
+
+        ushort serverReplyId = 0;
+
+        await using var device = new MockZkDevice(request => request.Command switch
+        {
+            ZkCommand.ConnectRequest => ZkPacketCodec.BuildCommand(ZkCommand.AckOk, SessionId, ref serverReplyId, Array.Empty<byte>()),
+            ZkCommand.GetFreeSizes => ZkPacketCodec.BuildCommand(ZkCommand.AckOk, SessionId, ref serverReplyId, BuildFreeSizesPayload(users: 1)),
+            ZkCommand.PrepareBuffer => ZkPacketCodec.BuildCommand(ZkCommand.AckOk, SessionId, ref serverReplyId, prepareReplyPayload),
+            ZkCommand.ReadBuffer => BuildMultiPartReply(blob, ref serverReplyId),
+            ZkCommand.FreeData => ZkPacketCodec.BuildCommand(ZkCommand.AckOk, SessionId, ref serverReplyId, Array.Empty<byte>()),
+            _ => throw new InvalidOperationException($"Unexpected command {request.Command}"),
+        });
+
+        using var client = await ZkTecoClient.ConnectAsync("127.0.0.1", device.Port);
+        // UserFormat left at its (wrong, for this data) SeventyTwoByte
+        // default - if auto-detection didn't override it, 32 bytes
+        // wouldn't even divide evenly into 72-byte records.
+        var users = await client.GetUsersAsync();
+
+        Assert.Single(users);
+        Assert.Equal(101, users[0].Uid);
+        Assert.Equal("John Doe", users[0].Name);
     }
 }
