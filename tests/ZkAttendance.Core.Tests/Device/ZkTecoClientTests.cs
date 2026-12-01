@@ -282,4 +282,46 @@ public class ZkTecoClientTests
         // bytes 10-11 reserved, 12-15 workcode - left zero, unused by the parser
         return record;
     }
+
+    /// <summary>Confirmed against Danish's real device: GET_FREE_SIZES
+    /// reported 75,545 records, and the attendance blob was 3,021,804
+    /// bytes (a 4-byte header + the records) - (3,021,804 - 4) / 75,545 =
+    /// 40.0 exactly, not the 16-byte default RecordFormat was guessing.
+    /// This test uses the same two numbers scaled down (2 records, 40
+    /// bytes each) so GetAttendanceLogsAsync picks the 40-byte format on
+    /// its own rather than needing RecordFormat set explicitly.</summary>
+    [Fact]
+    public async Task GetAttendanceLogsAsync_AutoDetectsRecordFormat_FromDeviceReportedRecordCount()
+    {
+        var oneRecord = Convert.FromHexString("2a0037000000000000000000000000000000000000000000000001d534e231000000000000000000"); // 40 bytes, DeviceUserId "7"
+        var records = oneRecord.Concat(oneRecord).ToArray(); // 80 bytes, 2 records
+        var header = new byte[4];
+        var fullBlob = header.Concat(records).ToArray(); // 84 bytes total
+
+        var prepareReplyPayload = new byte[5];
+        prepareReplyPayload[0] = 1;
+        BinaryPrimitives.WriteInt32LittleEndian(prepareReplyPayload.AsSpan(1, 4), fullBlob.Length);
+
+        ushort serverReplyId = 0;
+
+        await using var device = new MockZkDevice(request => request.Command switch
+        {
+            ZkCommand.ConnectRequest => ZkPacketCodec.BuildCommand(ZkCommand.AckOk, SessionId, ref serverReplyId, Array.Empty<byte>()),
+            ZkCommand.GetFreeSizes => ZkPacketCodec.BuildCommand(ZkCommand.AckOk, SessionId, ref serverReplyId, BuildFreeSizesPayload(records: 2)),
+            ZkCommand.PrepareBuffer => ZkPacketCodec.BuildCommand(ZkCommand.AckOk, SessionId, ref serverReplyId, prepareReplyPayload),
+            ZkCommand.ReadBuffer => BuildMultiPartReply(fullBlob, ref serverReplyId),
+            ZkCommand.FreeData => ZkPacketCodec.BuildCommand(ZkCommand.AckOk, SessionId, ref serverReplyId, Array.Empty<byte>()),
+            _ => throw new InvalidOperationException($"Unexpected command {request.Command}"),
+        });
+
+        using var client = await ZkTecoClient.ConnectAsync("127.0.0.1", device.Port);
+        // RecordFormat deliberately left at its SixteenByte default - if
+        // auto-detection didn't kick in, parsing 80 bytes as 16-byte
+        // records would give 5 garbage records instead of 2 real ones.
+        var parsed = await client.GetAttendanceLogsAsync();
+
+        Assert.Equal(2, parsed.Count);
+        Assert.Equal("7", parsed[0].DeviceUserId);
+        Assert.Equal("7", parsed[1].DeviceUserId);
+    }
 }

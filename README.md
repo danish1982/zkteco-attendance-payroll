@@ -86,13 +86,22 @@ FBR Fiscal Component integration did in the sister project.
 The checksum, packet framing, comm-key auth, and timestamp encoding in
 `ZkAttendance.Core/Device` were cross-checked byte-for-byte against pyzk's
 own reference implementation (not just internally self-consistent - see
-that folder's tests), so those are trustworthy. The one genuinely open
-question is which of the three known fixed-size attendance-record layouts
-(8/16/40 bytes) the real TX628 actually uses - there's no protocol-level
-way to detect this without a command this port doesn't implement yet.
-`ZkTecoClient.RecordFormat` defaults to 16 bytes (the most common on newer
-firmware) and is a one-line change, not a code change, if the real device's
-decoded timestamps come out nonsensical and it turns out to need 8 or 40.
+that folder's tests), so those are trustworthy. **Confirmed working
+against Danish's real TX628** as of the live-testing round that found and
+fixed: the `read_sizes()` priming call being required before any
+attendance-log read, the buffered-read command code being `1503`
+(`_CMD_PREPARE_BUFFER`) rather than `1500` (`CMD_PREPARE_DATA` - a
+different, undocumented command pyzk's own const.py distinguishes), the
+multi-part continuation reply format (a size-prefix signal packet, then
+the real data as a second normal wrapped packet, then an ACK_OK trailer -
+not raw unwrapped bytes), and which of the three known fixed-size
+attendance-record layouts (8/16/40 bytes) this device actually uses.
+That last one is no longer a fixed guess: `GetAttendanceLogsAsync` now
+auto-detects it from `GET_FREE_SIZES`' own reported record count (the
+same thing pyzk itself relies on), confirmed exactly against this device
+(`(3,021,804 - 4) / 75,545 = 40.0`, not the 16-byte default it started
+with). `ZkTecoClient.RecordFormat` still exists as a manual override for
+the rare case GET_FREE_SIZES doesn't return a usable count.
 
 ## Building
 

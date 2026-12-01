@@ -46,9 +46,13 @@ public sealed class ZkTecoClient : IDisposable
         }
     }
 
-    /// <summary>Which fixed-size attendance-record layout to parse replies
-    /// with - see AttendanceRecordParser's own docs. Change this if parsed
-    /// timestamps come out nonsensical against the real device.</summary>
+    /// <summary>Fallback only - <see cref="GetAttendanceLogsAsync"/> auto-
+    /// detects the real record size from GET_FREE_SIZES' own reported
+    /// record count (see DetermineRecordFormat) whenever that's
+    /// available, since that's exactly what pyzk itself relies on and
+    /// it's been confirmed correct against Danish's real device. This is
+    /// only used if that device-reported count is missing or doesn't
+    /// land on one of the three known formats.</summary>
     public AttendanceRecordFormat RecordFormat { get; set; } = AttendanceRecordFormat.SixteenByte;
 
     private ZkTecoClient(Stream stream) => _stream = stream;
@@ -115,7 +119,38 @@ public sealed class ZkTecoClient : IDisposable
             return Array.Empty<RawAttendanceRecord>();
         }
 
-        return AttendanceRecordParser.ParseAll(blob.AsSpan(4), RecordFormat);
+        var effectiveFormat = DetermineRecordFormat(blob.Length - 4);
+        return AttendanceRecordParser.ParseAll(blob.AsSpan(4), effectiveFormat);
+    }
+
+    /// <summary>Real-device testing found the 16-byte default guess wrong
+    /// for Danish's TX628 (timestamps decoded to un-representable
+    /// DateTimes) - same thing pyzk avoids entirely by computing
+    /// `record_size = total_size // self.records` from GET_FREE_SIZES'
+    /// own reported count, which we already have as LastDeviceSizes.
+    /// Confirmed against a real total size (3,021,804 bytes, 4-byte
+    /// header + 75,545 records): (3,021,804 - 4) / 75,545 = 40.0 exactly.
+    /// Falls back to the configured <see cref="RecordFormat"/> only when
+    /// GET_FREE_SIZES didn't return a usable record count, or the
+    /// division doesn't land on one of the three known formats.</summary>
+    private AttendanceRecordFormat DetermineRecordFormat(int recordsByteLength)
+    {
+        if (LastDeviceSizes is { Records: > 0 } sizes && recordsByteLength % sizes.Records == 0)
+        {
+            var size = recordsByteLength / sizes.Records;
+            if (size is 8 or 16 or 40)
+            {
+                Log($"  record format auto-detected: {size} bytes/record ({recordsByteLength} data byte(s) / {sizes.Records} reported record(s))");
+                return (AttendanceRecordFormat)size;
+            }
+            Log($"  record format auto-detect: {recordsByteLength}/{sizes.Records} = {size} bytes/record, not a known format - using configured RecordFormat ({RecordFormat})");
+        }
+        else
+        {
+            Log($"  record format auto-detect: no usable device-reported record count - using configured RecordFormat ({RecordFormat})");
+        }
+
+        return RecordFormat;
     }
 
     /// <summary>Port of pyzk's read_sizes(): CMD_GET_FREE_SIZES, empty
