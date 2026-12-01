@@ -34,8 +34,40 @@ public static class PayrollCalculator
         int holidayDaysInPeriod,
         int salaryDaysInPeriod = DefaultSalaryDaysInPeriod)
     {
-        var actualWorkedMinutes = SumPairedPunchMinutes(punchesInPeriod, employee.LunchMinutesPerDay);
+        var actualWorkedMinutes = SumPairedPunchMinutes(punchesInPeriod);
         return Calculate(employee, actualWorkedMinutes, holidayDaysInPeriod, salaryDaysInPeriod);
+    }
+
+    /// <summary>Same base formula, decorated afterward with the cash
+    /// allowance/punctuality-bonus layer (see AllowanceCalculator) - holidays
+    /// are specific per-employee dates here rather than a flat count, since
+    /// real employees take leave on random, non-shared days. The base
+    /// formula itself runs exactly as the two-argument overloads above;
+    /// this method only derives holidayDaysInPeriod from the dates and
+    /// merges in the allowance breakdown afterward.</summary>
+    public static PayrollResult CalculatePeriod(
+        Employee employee,
+        IReadOnlyList<AttendancePunch> punchesInPeriod,
+        DateOnly periodStart,
+        DateOnly periodEnd,
+        IReadOnlySet<DateOnly> holidayDatesForEmployee,
+        int salaryDaysInPeriod = DefaultSalaryDaysInPeriod)
+    {
+        var holidayDaysInPeriod = holidayDatesForEmployee.Count(d => d >= periodStart && d <= periodEnd);
+
+        var baseResult = Calculate(employee, punchesInPeriod, holidayDaysInPeriod, salaryDaysInPeriod);
+        var allowances = AllowanceCalculator.Calculate(employee, punchesInPeriod, holidayDatesForEmployee, periodStart, periodEnd);
+
+        return baseResult with
+        {
+            DaysPresent = allowances.DaysPresent,
+            LunchAllowanceTotal = allowances.LunchAllowanceTotal,
+            TransportAllowanceTotal = allowances.TransportAllowanceTotal,
+            BreakfastAllowanceTotal = allowances.BreakfastAllowanceTotal,
+            DinnerAllowanceTotal = allowances.DinnerAllowanceTotal,
+            PunctualityBonusDays = allowances.PunctualityBonusDays,
+            PunctualityBonusTotal = allowances.PunctualityBonusTotal,
+        };
     }
 
     /// <summary>Same formula, for when the total worked minutes for the
@@ -93,11 +125,12 @@ public static class PayrollCalculator
     /// callers should pass punches already in the business's local time),
     /// pairs them chronologically within each day (1st+2nd, 3rd+4th, ...) -
     /// not by any in/out flag the device might report, since that's not
-    /// reliable across firmware/config combinations - and subtracts the
-    /// lunch deduction once per day that had at least one complete pair.
-    /// An odd trailing punch (forgot to clock out) contributes nothing for
-    /// that day rather than being guessed at.</summary>
-    private static int SumPairedPunchMinutes(IReadOnlyList<AttendancePunch> punches, int lunchMinutesPerDay)
+    /// reliable across firmware/config combinations. A gap between pairs
+    /// (e.g. a mid-day personal break the employee clocked out/in for) is
+    /// naturally excluded since only time within a pair is summed. An odd
+    /// trailing punch (forgot to clock out) contributes nothing for that
+    /// day rather than being guessed at.</summary>
+    private static int SumPairedPunchMinutes(IReadOnlyList<AttendancePunch> punches)
     {
         var byDay = punches
             .GroupBy(p => p.PunchTime.Date)
@@ -107,16 +140,9 @@ public static class PayrollCalculator
         foreach (var dayPunches in byDay)
         {
             var dayMinutes = 0m;
-            var hadACompletePair = false;
             for (var i = 0; i + 1 < dayPunches.Count; i += 2)
             {
                 dayMinutes += (decimal)(dayPunches[i + 1].PunchTime - dayPunches[i].PunchTime).TotalMinutes;
-                hadACompletePair = true;
-            }
-
-            if (hadACompletePair)
-            {
-                dayMinutes -= lunchMinutesPerDay;
             }
 
             total += (int)Math.Round(Math.Max(dayMinutes, 0m), MidpointRounding.AwayFromZero);

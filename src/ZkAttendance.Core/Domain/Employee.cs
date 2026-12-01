@@ -23,12 +23,17 @@ public sealed record Employee
     /// <summary>Only used when Shift == StandardShift.Custom.</summary>
     public int? CustomShiftMinutes { get; init; }
 
-    /// <summary>Minutes deducted from a day's worked time for a lunch
-    /// break, once per day actually worked. 0 in every real example seen
-    /// so far - flagged in PayrollCalculator's own docs as the one
-    /// un-exercised assumption to confirm with Danish before relying on a
-    /// nonzero value.</summary>
-    public int LunchMinutesPerDay { get; init; } = 0;
+    public EmployeeCategory Category { get; init; } = EmployeeCategory.Regular;
+
+    /// <summary>Daily cash allowances, paid by AllowanceCalculator only for
+    /// days this employee was actually present (confirmed by Danish) - not
+    /// absent or holiday days. All default to 0 so any combination is just
+    /// per-employee data entry rather than hardcoded by category (e.g.
+    /// transport varies Rs 200/300 per employee even within "regular").</summary>
+    public decimal LunchAllowancePerDay { get; init; } = 0m;
+    public decimal TransportAllowancePerDay { get; init; } = 0m;
+    public decimal BreakfastAllowancePerDay { get; init; } = 0m;
+    public decimal DinnerAllowancePerDay { get; init; } = 0m;
 
     public bool IsActive { get; init; } = true;
 

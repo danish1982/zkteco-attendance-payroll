@@ -202,18 +202,23 @@ public class PayrollCalculatorTests
     }
 
     [Fact]
-    public void Calculate_LunchDeduction_SubtractedOncePerWorkedDay()
+    public void Calculate_MidDayBreak_GapBetweenPunchPairsExcludedAutomatically()
     {
-        var withoutLunch = new Employee { Id = 6, Name = "A", BaseMonthlySalary = 30000m, Shift = StandardShift.ElevenHours, LunchMinutesPerDay = 0 };
-        var withLunch = withoutLunch with { LunchMinutesPerDay = 30 };
+        // An employee who clocks out for a personal break and back in later
+        // produces two pairs that day; the gap between them (the break) is
+        // naturally excluded since only time *within* each pair is summed -
+        // no separate "lunch deduction" concept is needed.
+        var employee = new Employee { Id = 6, Name = "A", BaseMonthlySalary = 30000m, Shift = StandardShift.ElevenHours };
 
-        var punches = new List<AttendancePunch> { Punch(6, 1, 1, 10, 0), Punch(6, 1, 1, 21, 0) }; // one 660-minute day
+        var punches = new List<AttendancePunch>
+        {
+            Punch(6, 1, 1, 10, 0), Punch(6, 1, 1, 13, 0), // 3h
+            Punch(6, 1, 1, 14, 0), Punch(6, 1, 1, 21, 0), // 7h
+        };
 
-        var resultNoLunch = PayrollCalculator.Calculate(withoutLunch, punches, holidayDaysInPeriod: 0);
-        var resultWithLunch = PayrollCalculator.Calculate(withLunch, punches, holidayDaysInPeriod: 0);
+        var result = PayrollCalculator.Calculate(employee, punches, holidayDaysInPeriod: 0);
 
-        Assert.Equal(660, resultNoLunch.ActualWorkedMinutes);
-        Assert.Equal(630, resultWithLunch.ActualWorkedMinutes);
+        Assert.Equal(600, result.ActualWorkedMinutes); // 3h + 7h, the 1h break excluded
     }
 
     [Fact]
