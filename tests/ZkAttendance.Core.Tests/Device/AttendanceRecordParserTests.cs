@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using ZkAttendance.Core.Device;
 
 namespace ZkAttendance.Core.Tests.Device;
@@ -50,6 +51,30 @@ public class AttendanceRecordParserTests
         Assert.Equal("7", records[0].DeviceUserId); // the 24-byte ASCII field, NUL-trimmed
         Assert.Equal(1, records[0].Status);
         Assert.Equal(0, records[0].PunchType);
+        Assert.Equal(ExpectedTimestamp, records[0].Timestamp);
+    }
+
+    [Fact]
+    public void ParseAll_FortyByteFormat_BlankUserIdString_FallsBackToNumericUid()
+    {
+        // Confirmed against Danish's real TX628: its employees are
+        // enrolled with plain numeric ids (e.g. "101"), and the device
+        // leaves the 24-byte user_id string entirely blank on every real
+        // record, populating only the 2-byte numeric uid field. Without
+        // this fallback, DeviceUserId comes back "" and can never match
+        // an employee - exactly what happened on the first real sync.
+        var record = new byte[40];
+        BinaryPrimitives.WriteUInt16LittleEndian(record.AsSpan(0, 2), 101); // uid
+        // bytes 2-26 (user_id string) left all zero - blank
+        record[26] = 1; // status
+        Convert.FromHexString("d534e231").CopyTo(record.AsSpan(27, 4)); // raw timestamp
+        record[31] = 0; // punch
+        // bytes 32-39 (space) left zero
+
+        var records = AttendanceRecordParser.ParseAll(record, AttendanceRecordFormat.FortyByte);
+
+        Assert.Single(records);
+        Assert.Equal("101", records[0].DeviceUserId);
         Assert.Equal(ExpectedTimestamp, records[0].Timestamp);
     }
 

@@ -13,15 +13,10 @@ public sealed record RawAttendanceRecord(string DeviceUserId, DateTime Timestamp
 
 /// <summary>Real ZKTeco devices (per pyzk, the de facto reference
 /// implementation) report attendance logs in one of three fixed-size
-/// record formats, and there is no reliable, protocol-level way to know
-/// which one a given device uses without either calling its separate
-/// "read sizes" command (not yet ported - needs a real device to verify
-/// against, same as this whole class) or just trying a format and seeing
-/// if the decoded timestamps come out sane. Default is SixteenByte (the
-/// most common on newer firmware); <see cref="ZkTecoClient"/> exposes this
-/// as a constructor parameter so it's a one-line change on a real
-/// device, not a code change, if Danish's TX628 turns out to use a
-/// different one.</summary>
+/// record formats. <see cref="ZkTecoClient"/> auto-detects which one from
+/// the device's own reported record count (GET_FREE_SIZES) rather than
+/// guessing - confirmed against Danish's real TX628, which turned out to
+/// use FortyByte, not the SixteenByte default this started with.</summary>
 public enum AttendanceRecordFormat
 {
     EightByte = 8,
@@ -77,15 +72,26 @@ public static class AttendanceRecordParser
         return new RawAttendanceRecord(userId.ToString(), ZkTimeCodec.Decode(timestamp), status, punch);
     }
 
-    /// <summary>pyzk struct format '&lt;H24sB4sB8s': uid(u16, unused here -
-    /// the 24-byte user_id string is the one pyzk actually keeps), raw
+    /// <summary>pyzk struct format '&lt;H24sB4sB8s': uid(u16), raw
     /// user_id(24 bytes, NUL-terminated ASCII), status(u8), raw
-    /// timestamp(4 bytes), punch(u8), space(8, unused) - 40 bytes total.</summary>
+    /// timestamp(4 bytes), punch(u8), space(8, unused) - 40 bytes total.
+    /// pyzk itself always prefers the 24-byte user_id string when
+    /// present, but real-device testing against Danish's TX628 (whose
+    /// employees are enrolled with plain numeric ids, e.g. "101") found
+    /// that string entirely empty on every record - the device only
+    /// populates the 2-byte numeric uid field. Falls back to that when
+    /// the string is blank, rather than returning an empty id that can
+    /// never match an employee.</summary>
     private static RawAttendanceRecord ParseFortyByte(ReadOnlySpan<byte> r)
     {
+        var uid = BinaryPrimitives.ReadUInt16LittleEndian(r[..2]);
         var userIdBytes = r[2..26];
         var nulIndex = userIdBytes.IndexOf((byte)0);
         var userId = Encoding.ASCII.GetString(nulIndex >= 0 ? userIdBytes[..nulIndex] : userIdBytes);
+        if (string.IsNullOrEmpty(userId))
+        {
+            userId = uid.ToString();
+        }
         var status = r[26];
         var timestamp = BinaryPrimitives.ReadUInt32LittleEndian(r[27..31]);
         var punch = r[31];
