@@ -196,4 +196,80 @@ public class ZkTecoClientTests
         Assert.Single(records);
         Assert.Equal("7", records[0].DeviceUserId);
     }
+
+    /// <summary>pyzk's <c>MAX_CHUNK</c> for TCP is 0xFFC0 (65,472) bytes -
+    /// Danish's real device, with 75,545 records at the 16-byte format,
+    /// needs roughly 19 chunks to transfer its full attendance log. The
+    /// single-chunk test above only ever exercised one iteration of
+    /// ReadBufferedChunksAsync's loop; this one forces exactly 3 by using
+    /// a deliberately oversized blob, so a cumulative offset/byte-count
+    /// mistake that only shows up after the first chunk has somewhere to
+    /// surface.</summary>
+    [Fact]
+    public async Task GetAttendanceLogsAsync_ThreeChunkTransfer_ReassemblesEveryRecordInOrder()
+    {
+        const int recordCount = 9375; // 9375 * 16 = 150,000 bytes of records
+        const int recordSize = 16;
+        var records = new byte[recordCount * recordSize];
+        for (var i = 0; i < recordCount; i++)
+        {
+            BuildSixteenByteRecord(i).CopyTo(records.AsSpan(i * recordSize, recordSize));
+        }
+
+        var header = new byte[4]; // the leading total-size header GetAttendanceLogsAsync strips - value unused
+        var fullBlob = header.Concat(records).ToArray(); // 150,004 bytes -> chunks of 65472, 65472, 19060
+
+        var prepareReplyPayload = new byte[5];
+        prepareReplyPayload[0] = 1;
+        BinaryPrimitives.WriteInt32LittleEndian(prepareReplyPayload.AsSpan(1, 4), fullBlob.Length);
+
+        ushort serverReplyId = 0;
+
+        await using var device = new MockZkDevice(request =>
+        {
+            switch (request.Command)
+            {
+                case ZkCommand.ConnectRequest:
+                    return ZkPacketCodec.BuildCommand(ZkCommand.AckOk, SessionId, ref serverReplyId, Array.Empty<byte>());
+                case ZkCommand.GetFreeSizes:
+                    return ZkPacketCodec.BuildCommand(ZkCommand.AckOk, SessionId, ref serverReplyId, BuildFreeSizesPayload(records: recordCount));
+                case ZkCommand.PrepareBuffer:
+                    return ZkPacketCodec.BuildCommand(ZkCommand.AckOk, SessionId, ref serverReplyId, prepareReplyPayload);
+                case ZkCommand.ReadBuffer:
+                    var start = BinaryPrimitives.ReadInt32LittleEndian(request.Payload.AsSpan(0, 4));
+                    var size = BinaryPrimitives.ReadInt32LittleEndian(request.Payload.AsSpan(4, 4));
+                    var chunk = fullBlob.AsSpan(start, size).ToArray();
+
+                    var sizePrefix = new byte[4];
+                    BinaryPrimitives.WriteInt32LittleEndian(sizePrefix, chunk.Length);
+                    var sizePacket = ZkPacketCodec.BuildCommand(ZkCommand.PrepareData, SessionId, ref serverReplyId, sizePrefix);
+                    var trailerPacket = ZkPacketCodec.BuildCommand(ZkCommand.AckOk, SessionId, ref serverReplyId, Array.Empty<byte>());
+                    return sizePacket.Concat(chunk).Concat(trailerPacket).ToArray();
+                case ZkCommand.FreeData:
+                    return ZkPacketCodec.BuildCommand(ZkCommand.AckOk, SessionId, ref serverReplyId, Array.Empty<byte>());
+                default:
+                    throw new InvalidOperationException($"Unexpected command {request.Command}");
+            }
+        });
+
+        using var client = await ZkTecoClient.ConnectAsync("127.0.0.1", device.Port);
+        var parsed = await client.GetAttendanceLogsAsync();
+
+        Assert.Equal(recordCount, parsed.Count);
+        Assert.Equal("0", parsed[0].DeviceUserId); // first record, first chunk
+        Assert.Equal((65472 / recordSize - 1).ToString(), parsed[65472 / recordSize - 1].DeviceUserId); // last record of chunk 1
+        Assert.Equal((65472 / recordSize).ToString(), parsed[65472 / recordSize].DeviceUserId); // first record of chunk 2
+        Assert.Equal((recordCount - 1).ToString(), parsed[^1].DeviceUserId); // last record, last chunk
+    }
+
+    private static byte[] BuildSixteenByteRecord(int userId)
+    {
+        var record = new byte[16];
+        BinaryPrimitives.WriteInt32LittleEndian(record.AsSpan(0, 4), userId);
+        Convert.FromHexString("d534e231").CopyTo(record.AsSpan(4, 4)); // raw timestamp, same fixture as other tests
+        record[8] = 1; // status
+        record[9] = 0; // punch
+        // bytes 10-11 reserved, 12-15 workcode - left zero, unused by the parser
+        return record;
+    }
 }

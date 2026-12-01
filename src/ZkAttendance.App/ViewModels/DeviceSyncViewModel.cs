@@ -35,10 +35,11 @@ public partial class DeviceSyncViewModel : ObservableObject
     {
         IsSyncing = true;
         Status = $"Connecting to {Host}:{Port}...";
+        ZkTecoClient? client = null;
 
         try
         {
-            using var client = await ZkTecoClient.ConnectAsync(Host, (int)Port, (int)CommKey);
+            client = await ZkTecoClient.ConnectAsync(Host, (int)Port, (int)CommKey);
 
             Status = "Connected - downloading attendance logs...";
             var records = await client.GetAttendanceLogsAsync();
@@ -73,19 +74,48 @@ public partial class DeviceSyncViewModel : ObservableObject
             // clearest sign RecordFormat is guessed wrong for this device.
             var deviceReportedCount = client.LastDeviceSizes is { } sizes ? $" Device reports {sizes.Records} total records on file." : string.Empty;
 
+            var logFile = WriteDiagnosticLog(client);
             Status = unmatchedDeviceIds.Count == 0
-                ? $"Synced {punches.Count} punches from {records.Count} device log entries.{deviceReportedCount}"
+                ? $"Synced {punches.Count} punches from {records.Count} device log entries.{deviceReportedCount} Log: {logFile}"
                 : $"Synced {punches.Count} punches from {records.Count} device log entries.{deviceReportedCount} " +
                   $"{unmatchedDeviceIds.Count} device id(s) have no matching employee: {string.Join(", ", unmatchedDeviceIds)}. " +
-                  "Set that employee's Device Enroll Id on the Employees tab and sync again.";
+                  $"Set that employee's Device Enroll Id on the Employees tab and sync again. Log: {logFile}";
         }
         catch (Exception ex)
         {
-            Status = $"Sync failed: {ex.Message}";
+            var logFile = WriteDiagnosticLog(client);
+            Status = $"Sync failed: {ex.Message} Log: {logFile}";
         }
         finally
         {
+            client?.Dispose();
             IsSyncing = false;
+        }
+    }
+
+    /// <summary>A UI TextBlock isn't a reasonable place for a multi-chunk
+    /// packet trace (the real device's attendance log can take ~19 chunk
+    /// round trips) - writes it to a timestamped file next to
+    /// attendance.db instead, on both success and failure, and returns
+    /// its name for the Status text. Returns "(none)" if the client never
+    /// got far enough to log anything (e.g. the TCP connection itself
+    /// failed).</summary>
+    private static string WriteDiagnosticLog(ZkTecoClient? client)
+    {
+        if (client is null || client.DiagnosticLog.Count == 0)
+        {
+            return "(none)";
+        }
+
+        var fileName = $"sync-log-{DateTime.Now:yyyy-MM-dd-HHmmss}.txt";
+        try
+        {
+            File.WriteAllLines(Path.Combine(AppContext.BaseDirectory, fileName), client.DiagnosticLog);
+            return fileName;
+        }
+        catch (Exception ex)
+        {
+            return $"(failed to write: {ex.Message})";
         }
     }
 }

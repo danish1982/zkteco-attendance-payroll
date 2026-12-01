@@ -21,9 +21,30 @@ public sealed class ZkTecoClient : IDisposable
 {
     private const int MaxChunkBytes = 0xFFC0; // pyzk's TCP MAX_CHUNK
 
+    private const int MaxLogLines = 200; // bounded - a 75k-record device can mean ~19 chunk round trips
+
     private readonly Stream _stream;
     private ushort _sessionId;
     private ushort _replyId = ushort.MaxValue - 1; // pyzk starts here
+    private readonly List<string> _log = [];
+
+    /// <summary>A short, bounded trace of every exchange (command sent,
+    /// response command/length, chunk loop progress) - exists because the
+    /// real-device debugging on this protocol has repeatedly needed exact
+    /// bytes to diagnose, not just "it failed." Callers (e.g.
+    /// DeviceSyncViewModel) should persist this somewhere readable on
+    /// both success and failure, since a failure's own exception message
+    /// only carries the last few lines.</summary>
+    public IReadOnlyList<string> DiagnosticLog => _log;
+
+    private void Log(string line)
+    {
+        _log.Add(line);
+        if (_log.Count > MaxLogLines)
+        {
+            _log.RemoveAt(0);
+        }
+    }
 
     /// <summary>Which fixed-size attendance-record layout to parse replies
     /// with - see AttendanceRecordParser's own docs. Change this if parsed
@@ -179,6 +200,7 @@ public sealed class ZkTecoClient : IDisposable
         while (start < totalSize)
         {
             var chunkSize = Math.Min(MaxChunkBytes, totalSize - start);
+            Log($"chunk: start={start} size={chunkSize} of totalSize={totalSize}");
             var requestPayload = new byte[8]; // pack('<ii', start, size)
             BinaryPrimitives.WriteInt32LittleEndian(requestPayload.AsSpan(0, 4), start);
             BinaryPrimitives.WriteInt32LittleEndian(requestPayload.AsSpan(4, 4), chunkSize);
@@ -188,10 +210,21 @@ public sealed class ZkTecoClient : IDisposable
             {
                 throw new ZkProtocolException(
                     $"Device rejected READ_BUFFER chunk at offset {start} " +
-                    $"(response code {ZkCommand.Describe(reply.Command)}, payload: {ToHex(reply.Payload)}).");
+                    $"(response code {ZkCommand.Describe(reply.Command)}, payload: {ToHex(reply.Payload)}). " +
+                    $"Recent trace:\n{string.Join('\n', _log.TakeLast(15))}");
             }
 
             var copyLength = Math.Min(chunkSize, reply.Payload.Length);
+            if (reply.Payload.Length != chunkSize)
+            {
+                // Flagged, not (yet) treated as fatal: if the device ever
+                // returns fewer bytes than requested, advancing by the
+                // REQUESTED chunkSize rather than the ACTUAL payload
+                // length would leave a gap in the reassembled buffer -
+                // worth knowing about even though it wouldn't by itself
+                // explain a stream-framing desync.
+                Log($"  WARNING: requested {chunkSize} byte(s) but got {reply.Payload.Length}");
+            }
             reply.Payload.AsSpan(0, copyLength).CopyTo(result.AsSpan(start));
             start += chunkSize;
         }
@@ -201,9 +234,14 @@ public sealed class ZkTecoClient : IDisposable
 
     private async Task<ZkPacket> SendCommandAsync(ushort command, ReadOnlyMemory<byte> payload, CancellationToken ct)
     {
+        Log($"SEND {ZkCommand.Describe(command)} len={payload.Length}" + (payload.Length <= 32 ? $" payload={ToHex(payload.ToArray())}" : ""));
+
         var packet = ZkPacketCodec.BuildCommand(command, _sessionId, ref _replyId, payload.Span);
         await _stream.WriteAsync(packet, ct);
         var reply = await ReadPacketAsync(ct);
+
+        Log($"RECV {ZkCommand.Describe(reply.Command)} len={reply.Payload.Length}" + (reply.Payload.Length <= 32 ? $" payload={ToHex(reply.Payload)}" : ""));
+
         // pyzk re-syncs its reply id from whatever the device just echoed
         // back, then increments from THAT for the next send - not a pure
         // client-side counter.
@@ -231,13 +269,16 @@ public sealed class ZkTecoClient : IDisposable
         // completed - read and validate both before treating this as a
         // normal, successful reply.
         var continuationSize = BinaryPrimitives.ReadInt32LittleEndian(packet.Payload.AsSpan(0, 4));
+        Log($"  multi-part signal: reading {continuationSize} continuation byte(s)");
         var continuation = await ReadExactlyAsync(continuationSize, ct);
 
         var trailer = await ReadOnePacketAsync(ct);
+        Log($"  multi-part trailer: {ZkCommand.Describe(trailer.Command)} len={trailer.Payload.Length}");
         if (trailer.Command != ZkCommand.AckOk)
         {
             throw new ZkProtocolException(
-                $"Multi-part transfer did not end with ACK_OK (got {ZkCommand.Describe(trailer.Command)}).");
+                $"Multi-part transfer did not end with ACK_OK (got {ZkCommand.Describe(trailer.Command)}). " +
+                $"Recent trace:\n{string.Join('\n', _log.TakeLast(15))}");
         }
 
         // The transfer as a whole succeeded - report it as an ack with
@@ -249,9 +290,14 @@ public sealed class ZkTecoClient : IDisposable
     private async Task<ZkPacket> ReadOnePacketAsync(CancellationToken ct)
     {
         var wrapper = await ReadExactlyAsync(8, ct);
-        var length = ZkPacketCodec.TryReadTcpWrapperLength(wrapper)
-            ?? throw new ZkProtocolException("Invalid TCP wrapper (bad magic bytes).");
-        var inner = await ReadExactlyAsync(length, ct);
+        var length = ZkPacketCodec.TryReadTcpWrapperLength(wrapper);
+        if (length is null)
+        {
+            throw new ZkProtocolException(
+                $"Invalid TCP wrapper (bad magic bytes) - got {ToHex(wrapper)}. " +
+                $"Recent trace:\n{string.Join('\n', _log.TakeLast(15))}");
+        }
+        var inner = await ReadExactlyAsync(length.Value, ct);
         return ZkPacketCodec.ParseInner(inner);
     }
 
@@ -264,7 +310,9 @@ public sealed class ZkTecoClient : IDisposable
             var n = await _stream.ReadAsync(buffer.AsMemory(read, count - read), ct);
             if (n == 0)
             {
-                throw new ZkProtocolException("Device closed the connection unexpectedly.");
+                throw new ZkProtocolException(
+                    $"Device closed the connection unexpectedly (wanted {count} byte(s), got {read}). " +
+                    $"Recent trace:\n{string.Join('\n', _log.TakeLast(15))}");
             }
             read += n;
         }
