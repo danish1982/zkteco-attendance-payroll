@@ -4,6 +4,7 @@ using CommunityToolkit.Mvvm.Input;
 using ZkAttendance.Core.Calculation;
 using ZkAttendance.Core.Domain;
 using ZkAttendance.Core.Persistence;
+using ZkAttendance.Core.Reports;
 
 namespace ZkAttendance.App.ViewModels;
 
@@ -25,6 +26,13 @@ public partial class PayrollViewModel : ObservableObject
     [ObservableProperty] private DateTimeOffset? _newHolidayDate = DateTimeOffset.Now;
     [ObservableProperty] private PayrollResult? _result;
     [ObservableProperty] private string _status = string.Empty;
+
+    // The period actually used for the current Result - PeriodStart/
+    // PeriodEnd above can keep changing after Calculate() runs, so the
+    // pay slip needs its own snapshot of what was calculated.
+    private DateOnly _resultPeriodStart;
+    private DateOnly _resultPeriodEnd;
+    private Employee? _resultEmployee;
 
     public PayrollViewModel(EmployeeRepository employeeRepository, AttendancePunchRepository punchRepository, HolidayDateRepository holidayRepository)
     {
@@ -128,6 +136,34 @@ public partial class PayrollViewModel : ObservableObject
         var holidays = _holidayRepository.GetByEmployeeAndRange(SelectedEmployee.Id, start, end);
 
         Result = PayrollCalculator.CalculatePeriod(SelectedEmployee, punches, start, end, holidays);
+        _resultEmployee = SelectedEmployee;
+        _resultPeriodStart = start;
+        _resultPeriodEnd = end;
         Status = $"Calculated for {SelectedEmployee.Name}, {start:yyyy-MM-dd} to {end:yyyy-MM-dd}.";
+    }
+
+    /// <summary>Plain method, not [RelayCommand] - same reasoning as
+    /// EmployeesViewModel's Excel import/export: opening the generated PDF
+    /// needs Process.Start, which stays in the View's code-behind.</summary>
+    public string? GeneratePaySlip()
+    {
+        if (Result is null || _resultEmployee is null)
+        {
+            Status = "Calculate a payroll result first.";
+            return null;
+        }
+
+        try
+        {
+            var filePath = Path.Combine(Path.GetTempPath(), $"payslip-{_resultEmployee.Name}-{_resultPeriodStart:yyyyMMdd}-{_resultPeriodEnd:yyyyMMdd}.pdf");
+            PaySlipGenerator.Generate(filePath, _resultEmployee, Result, _resultPeriodStart, _resultPeriodEnd);
+            Status = $"Pay slip generated: {Path.GetFileName(filePath)}.";
+            return filePath;
+        }
+        catch (Exception ex)
+        {
+            Status = $"Pay slip generation failed: {ex.Message}";
+            return null;
+        }
     }
 }

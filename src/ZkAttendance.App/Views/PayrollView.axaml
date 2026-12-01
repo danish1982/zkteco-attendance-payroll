@@ -29,7 +29,10 @@
             <TextBlock Text="Period End" />
             <DatePicker SelectedDate="{Binding PeriodEnd}" />
 
-            <Button Content="Calculate" Command="{Binding CalculateCommand}" Margin="0,8,0,0" />
+            <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,8,0,0">
+                <Button Content="Calculate" Command="{Binding CalculateCommand}" />
+                <Button Content="Print Pay Slip..." Click="OnPrintPaySlipClick" IsEnabled="{Binding Result, Converter={x:Static conv:ObjectConverters.IsNotNull}}" />
+            </StackPanel>
 
             <TextBlock Text="{Binding Status}" Foreground="Gray" TextWrapping="Wrap" />
 
@@ -41,16 +44,17 @@
                     <TextBlock Text="{Binding Result.HolidayPay, StringFormat='Holiday pay: Rs {0:N2}'}" />
                     <TextBlock Text="{Binding Result.ActualWorkedMinutes, StringFormat='Actual worked minutes: {0}'}" />
                     <TextBlock Text="{Binding Result.ExtraOrShortMinutes, StringFormat='Extra / short minutes: {0}'}" />
-                    <TextBlock Text="{Binding Result.FinalPay, StringFormat='Base pay (time-proportional): Rs {0:N2}'}" FontWeight="Bold" />
-                    <TextBlock Text="{Binding Result.DaysPresent, StringFormat='Days present: {0}'}" Margin="0,8,0,0" />
+                    <TextBlock Text="{Binding Result.FinalPay, StringFormat='Salary to be paid this period: Rs {0:N2}'}" FontWeight="Bold" FontSize="16" />
+
+                    <TextBlock Text="Daily allowances &amp; punctuality bonus (paid separately in cash - shown here for your records only)" TextWrapping="Wrap" FontWeight="Bold" Margin="0,12,0,0" />
+                    <TextBlock Text="{Binding Result.DaysPresent, StringFormat='Days present: {0}'}" />
                     <TextBlock Text="{Binding Result.LunchAllowanceTotal, StringFormat='Lunch allowance: Rs {0:N2}'}" />
                     <TextBlock Text="{Binding Result.TransportAllowanceTotal, StringFormat='Transport allowance: Rs {0:N2}'}" />
                     <TextBlock Text="{Binding Result.BreakfastAllowanceTotal, StringFormat='Breakfast allowance: Rs {0:N2}'}" />
                     <TextBlock Text="{Binding Result.DinnerAllowanceTotal, StringFormat='Dinner allowance: Rs {0:N2}'}" />
                     <TextBlock Text="{Binding Result.PunctualityBonusDays, StringFormat='Punctuality bonus days: {0}'}" />
                     <TextBlock Text="{Binding Result.PunctualityBonusTotal, StringFormat='Punctuality bonus: Rs {0:N2}'}" />
-                    <TextBlock Text="{Binding Result.TotalAllowances, StringFormat='Total allowances: Rs {0:N2}'}" FontWeight="Bold" />
-                    <TextBlock Text="{Binding Result.GrossPay, StringFormat='GROSS PAY: Rs {0:N2}'}" FontWeight="Bold" FontSize="16" Margin="0,8,0,0" />
+                    <TextBlock Text="{Binding Result.TotalAllowances, StringFormat='Total allowances (not part of the salary above): Rs {0:N2}'}" />
                 </StackPanel>
             </Border>
         </StackPanel>

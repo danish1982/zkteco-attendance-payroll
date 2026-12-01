@@ -59,9 +59,14 @@ via `dotnet publish -r win-x64 --self-contained`.
   the device's own enrolled user list straight into new Employee rows -
   name + Device Enroll Id only, salary/allowances still set by hand
   afterward), and Payroll (pick an employee and a period, manage that
-  employee's holiday dates, and run the full `PayrollResult` breakdown
-  including allowances and the punctuality bonus). Real data lives in
-  `attendance.db` next to the executable.
+  employee's holiday dates, run the `PayrollResult` breakdown, and print
+  a pay slip). The daily allowances and punctuality bonus are shown for
+  reference only - confirmed with Danish that he pays those separately in
+  cash, so they're never added into "the salary"; the one salary figure
+  ("Salary to be paid this period") is `FinalPay` alone, both on screen
+  and on the printed pay slip (PDF, generated via QuestPDF and opened in
+  the OS default viewer so Windows' own Print button handles printing).
+  Real data lives in `attendance.db` next to the executable.
 - `tests/ZkAttendance.Core.Tests` - xUnit tests for Core, including the
   ZKTeco protocol client tested against a mock TCP server (the real device
   isn't reachable from this sandbox).
