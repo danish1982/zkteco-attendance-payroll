@@ -62,7 +62,8 @@ public sealed class ZkTecoClient : IDisposable
 
         if (!ZkCommand.IsAck(connectReply.Command))
         {
-            throw new ZkProtocolException($"Device rejected connection (response code {connectReply.Command}).");
+            throw new ZkProtocolException(
+                $"Device rejected connection (response code {ZkCommand.Describe(connectReply.Command)}, payload: {ToHex(connectReply.Payload)}).");
         }
     }
 
@@ -105,12 +106,17 @@ public sealed class ZkTecoClient : IDisposable
 
         if (!ZkCommand.IsAck(prepareReply.Command))
         {
-            throw new ZkProtocolException($"Device rejected PREPARE_DATA for command {command} (response code {prepareReply.Command}).");
+            throw new ZkProtocolException(
+                $"Device rejected PREPARE_DATA for command {command} " +
+                $"(response code {ZkCommand.Describe(prepareReply.Command)}, payload: {ToHex(prepareReply.Payload)}).");
         }
 
         if (prepareReply.Payload.Length < 5)
         {
-            throw new ZkProtocolException("PREPARE_DATA reply too short to contain a buffer size.");
+            throw new ZkProtocolException(
+                $"PREPARE_DATA reply too short to contain a buffer size " +
+                $"(response code {ZkCommand.Describe(prepareReply.Command)}, payload: {ToHex(prepareReply.Payload)} - " +
+                $"{prepareReply.Payload.Length} byte(s), need at least 5).");
         }
 
         var totalSize = BinaryPrimitives.ReadInt32LittleEndian(prepareReply.Payload.AsSpan(1, 4));
@@ -136,7 +142,9 @@ public sealed class ZkTecoClient : IDisposable
             var reply = await SendCommandAsync(ZkCommand.ReadBuffer, requestPayload, ct);
             if (!ZkCommand.IsAck(reply.Command))
             {
-                throw new ZkProtocolException($"Device rejected READ_BUFFER chunk at offset {start} (response code {reply.Command}).");
+                throw new ZkProtocolException(
+                    $"Device rejected READ_BUFFER chunk at offset {start} " +
+                    $"(response code {ZkCommand.Describe(reply.Command)}, payload: {ToHex(reply.Payload)}).");
             }
 
             var copyLength = Math.Min(chunkSize, reply.Payload.Length);
@@ -183,6 +191,8 @@ public sealed class ZkTecoClient : IDisposable
         }
         return buffer;
     }
+
+    private static string ToHex(byte[] bytes) => bytes.Length == 0 ? "(empty)" : Convert.ToHexString(bytes);
 
     public void Dispose() => _stream.Dispose();
 }

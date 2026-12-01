@@ -28,4 +28,23 @@ public static class ZkCommand
     public const ushort TcpMagic2 = 32130; // 0x7D82
 
     public static bool IsAck(ushort command) => command == AckOk || command == AckData;
+
+    /// <summary>Human-readable name for a response code, for diagnostics -
+    /// "2000 (unknown)" if it's not one we recognize, rather than silently
+    /// guessing.</summary>
+    public static string Describe(ushort command) => command switch
+    {
+        ConnectRequest => "CONNECT",
+        ExitRequest => "EXIT",
+        AuthRequest => "AUTH",
+        AckOk => "ACK_OK",
+        AckError => "ACK_ERROR",
+        AckData => "ACK_DATA",
+        AckUnauthorized => "ACK_UNAUTH",
+        PrepareData => "PREPARE_DATA",
+        Data => "DATA",
+        FreeData => "FREE_DATA",
+        ReadBuffer => "READ_BUFFER",
+        _ => "unknown",
+    } + $" ({command})";
 }
