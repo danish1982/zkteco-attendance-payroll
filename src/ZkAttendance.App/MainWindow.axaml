@@ -1,0 +1,11 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="ZkAttendance.App.MainWindow"
+        Title="Attendance &amp; Payroll"
+        Width="1100" Height="700">
+
+    <Grid Margin="16">
+        <TextBlock Text="ZKTeco Attendance &amp; Payroll - Phase 0 skeleton" FontSize="18" />
+    </Grid>
+
+</Window>

@@ -1,0 +1,14 @@
+# .NET build output - not source, never commit
+[Bb]in/
+[Oo]bj/
+
+# Publish output (local dotnet publish runs, e.g. win-x64 .exe builds)
+publish/
+
+# Rider/VS user-specific files
+.vs/
+.idea/
+*.user
+
+# Test results
+TestResults/

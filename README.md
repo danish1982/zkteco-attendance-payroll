@@ -1,0 +1,89 @@
+# ZKTeco Attendance & Payroll
+
+A standalone, offline Windows desktop app for Students Book: reads attendance
+punches from a ZKTeco TX628 fingerprint device over the shop's local network,
+also accepts manual clock-in/out via a scanned barcode/QR employee card (a
+cheap USB scanner, no special driver - it just types like a fast keyboard),
+and calculates salary per employee from whichever punches came in, on
+whatever pay structure that employee actually has.
+
+**Independent of pos.idristech.com / the main UltimatePOS app** - its own
+repo, its own local database, no dependency on that system at all. Runs
+entirely offline except for the one-time device sync, which only ever talks
+to the ZKTeco device on the same local network, never the internet.
+
+## Why this shape
+
+- **Mixed pay structures, confirmed with the business owner**: some
+  employees are on a fixed monthly salary (with deductions for absence/
+  lateness), others are paid by actual hours/days worked. Shift timing and
+  whether overtime is paid also vary per employee. The data model and
+  calculator are built around this from the start - not a single formula
+  bolted on for one pay type.
+- **Pakistan-specific scheduling realities**: Friday often has different
+  shop hours (Jummah prayer break) and public holidays include lunar-dated
+  ones (Eid-ul-Fitr, Eid-ul-Adha, Ashura, Eid Milad-un-Nabi) that don't fall
+  on the same date every year, alongside fixed ones (23 March, 1 May, 14
+  August, 25 December, ...). Rather than hardcoding a list that goes stale,
+  the app has a holiday calendar the owner maintains directly, and an
+  optional per-employee Friday shift override. The overtime rate itself is
+  a configurable multiplier per employee, not a hardcoded "legal" number -
+  confirm the right rate for your situation rather than trusting a default.
+- **Two independent attendance sources feeding one timeline**: the ZKTeco
+  device (fingerprint) and a scanned barcode/QR card are both just ways of
+  recording "this employee punched in/out at this time" - every punch is
+  tagged with where it came from (`AttendanceSource`), but payroll
+  calculation treats them identically once they're in the local database.
+  Useful as a fallback when the device is down, for staff who don't want to
+  use fingerprint, or for a quick manual correction.
+
+## Stack
+
+Same proven stack as this account's other offline pilot app
+(native-pos-pilot, in the `ultimate-pos-custom` repo): **.NET 8 + Avalonia
+UI + SQLite**. Avalonia runs headless for automated UI tests even without a
+visible screen, which is how this gets built/tested from a Linux sandbox
+with no Windows machine attached - cross-compiled to a real win-x64 `.exe`
+via `dotnet publish -r win-x64 --self-contained`.
+
+## Projects
+
+- `src/ZkAttendance.Core` - business logic (ZKTeco protocol client, SQLite
+  data access, payroll calculation). Zero UI dependency.
+- `src/ZkAttendance.App` - the Avalonia desktop app.
+- `tests/ZkAttendance.Core.Tests` - xUnit tests for Core, including the
+  ZKTeco protocol client tested against a mock TCP server (the real device
+  isn't reachable from this sandbox).
+- `tests/ZkAttendance.App.Tests` - Avalonia-headless UI tests.
+
+## The ZKTeco device (confirmed from Danish's own device-manager screenshots)
+
+- Model: **TX628**, firmware `Ver 6.60 Jun 5 2015`
+- Connects over **Ethernet/TCP**, IP `192.168.1.201`, port `4370`
+  (these are defaults in the app - change them in Settings if the device's
+  IP ever changes)
+- Device Number `101`, Communication key `0` (no encrypted handshake
+  needed - confirm this is still `0` if the real device ever rejects a
+  connection; a nonzero key needs the protocol's auth handshake, not yet
+  implemented)
+- Already holds **75,545** log entries across **16** enrolled users at
+  last check - real volume to design the sync for, not a toy dataset
+
+The TCP protocol itself (CMD_CONNECT, CMD_ATTLOG, CMD_USER, ...) is
+reverse-engineered - the same protocol family used by `pyzk` and similar
+open-source clients - not from an official ZKTeco SDK. **This is the single
+highest-uncertainty part of the whole app** until tested against the real
+device; expect this to need adjusting once that happens, same as the
+FBR Fiscal Component integration did in the sister project.
+
+## Building
+
+```
+cd zkteco-attendance-payroll
+dotnet build
+dotnet test tests/ZkAttendance.Core.Tests
+dotnet test tests/ZkAttendance.App.Tests
+dotnet publish src/ZkAttendance.App/ZkAttendance.App.csproj \
+    -c Release -r win-x64 --self-contained true \
+    -p:PublishSingleFile=true -o ./publish
+```
