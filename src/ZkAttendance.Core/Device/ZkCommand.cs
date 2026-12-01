@@ -22,6 +22,14 @@ public static class ZkCommand
 
     public const ushort AttendanceLogRequest = 13;
 
+    /// <summary>"Obtain machine's condition, like user recording number
+    /// and so on" (pyzk's own comment). Sent with an empty payload before
+    /// every attendance-log read - per pyzk's get_attendance(), which
+    /// always calls read_sizes() first; real-device testing confirmed
+    /// skipping this makes the device ack PREPARE_DATA with zero bytes
+    /// instead of the actual log data, so this isn't just informational.</summary>
+    public const ushort GetFreeSizes = 50;
+
     /// <summary>The 4-byte "magic" TCP wrapper prefix (bytes 50 50 82 7D)
     /// that precedes every packet - two little-endian ushorts.</summary>
     public const ushort TcpMagic1 = 0x5050;
@@ -45,6 +53,7 @@ public static class ZkCommand
         Data => "DATA",
         FreeData => "FREE_DATA",
         ReadBuffer => "READ_BUFFER",
+        GetFreeSizes => "GET_FREE_SIZES",
         _ => "unknown",
     } + $" ({command})";
 }

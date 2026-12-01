@@ -10,6 +10,16 @@ public class ZkTecoClientTests
 {
     private const ushort SessionId = 1;
 
+    /// <summary>Builds a realistic CMD_GET_FREE_SIZES reply payload (80
+    /// bytes, 20 little-endian ints) with just Records (field index 8)
+    /// set - matches the field layout read_sizes() confirmed from pyzk.</summary>
+    private static byte[] BuildFreeSizesPayload(int records)
+    {
+        var payload = new byte[80];
+        System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(payload.AsSpan(8 * 4, 4), records);
+        return payload;
+    }
+
     [Fact]
     public async Task ConnectAsync_DeviceAcksDirectly_Succeeds_NoAuthAttempted()
     {
@@ -64,6 +74,7 @@ public class ZkTecoClientTests
         await using var device = new MockZkDevice(request => request.Command switch
         {
             ZkCommand.ConnectRequest => (ZkCommand.AckOk, Array.Empty<byte>()),
+            ZkCommand.GetFreeSizes => (ZkCommand.AckOk, BuildFreeSizesPayload(records: 1)),
             ZkCommand.PrepareData => (ZkCommand.Data, blob), // fits in one packet - no chunked read needed
             _ => throw new InvalidOperationException($"Unexpected command {request.Command}"),
         }, SessionId);
@@ -74,6 +85,36 @@ public class ZkTecoClientTests
         Assert.Single(records);
         Assert.Equal("7", records[0].DeviceUserId);
         Assert.Equal(new DateTime(2026, 1, 15, 10, 30, 45), records[0].Timestamp);
+        Assert.Equal(1, client.LastDeviceSizes?.Records);
+    }
+
+    [Fact]
+    public async Task GetAttendanceLogsAsync_AlwaysSendsGetFreeSizesBeforePrepareData()
+    {
+        // Real-device testing found that skipping GET_FREE_SIZES makes the
+        // device ack PREPARE_DATA with zero bytes instead of real data -
+        // this test locks in the priming call actually happens, in order.
+        var blob = Convert.FromHexString("10000000" + "07000000d534e2310100000063000000");
+        var callOrder = new List<string>();
+
+        await using var device = new MockZkDevice(request => request.Command switch
+        {
+            ZkCommand.ConnectRequest => (ZkCommand.AckOk, Array.Empty<byte>()),
+            ZkCommand.GetFreeSizes => Record(callOrder, "GetFreeSizes", (ZkCommand.AckOk, BuildFreeSizesPayload(records: 1))),
+            ZkCommand.PrepareData => Record(callOrder, "PrepareData", (ZkCommand.Data, blob)),
+            _ => throw new InvalidOperationException($"Unexpected command {request.Command}"),
+        }, SessionId);
+
+        using var client = await ZkTecoClient.ConnectAsync("127.0.0.1", device.Port);
+        await client.GetAttendanceLogsAsync();
+
+        Assert.Equal(["GetFreeSizes", "PrepareData"], callOrder);
+    }
+
+    private static (ushort, byte[]) Record(List<string> callOrder, string name, (ushort Command, byte[] Payload) response)
+    {
+        callOrder.Add(name);
+        return response;
     }
 
     [Fact]
@@ -94,6 +135,7 @@ public class ZkTecoClientTests
         await using var device = new MockZkDevice(request => request.Command switch
         {
             ZkCommand.ConnectRequest => (ZkCommand.AckOk, Array.Empty<byte>()),
+            ZkCommand.GetFreeSizes => (ZkCommand.AckOk, BuildFreeSizesPayload(records: 1)),
             ZkCommand.PrepareData => (ZkCommand.AckOk, prepareReplyPayload),
             ZkCommand.ReadBuffer => (ZkCommand.AckData, blob),
             ZkCommand.FreeData => HandleFreeData(),

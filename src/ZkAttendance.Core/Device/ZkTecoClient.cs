@@ -70,8 +70,21 @@ public sealed class ZkTecoClient : IDisposable
     public Task DisconnectAsync(CancellationToken ct = default) =>
         SendCommandAsync(ZkCommand.ExitRequest, ReadOnlyMemory<byte>.Empty, ct);
 
+    /// <summary>The device's own reported record/user/finger counts from
+    /// the most recent GetAttendanceLogsAsync call - null if that hasn't
+    /// been called yet, or if the device's reply was too short to parse.
+    /// Mainly useful to cross-check against how many records actually got
+    /// parsed (see <see cref="RecordFormat"/>'s own docs).</summary>
+    public DeviceSizes? LastDeviceSizes { get; private set; }
+
     public async Task<IReadOnlyList<RawAttendanceRecord>> GetAttendanceLogsAsync(CancellationToken ct = default)
     {
+        // Real-device testing found that skipping this makes the device
+        // ack the attendance-log request with zero bytes instead of
+        // actual data - pyzk's own get_attendance() always calls this
+        // first too, so this isn't just informational bookkeeping.
+        LastDeviceSizes = await ReadSizesAsync(ct);
+
         var blob = await ReadWithBufferAsync(ZkCommand.AttendanceLogRequest, ct);
 
         // The assembled blob always starts with a 4-byte total-size header
@@ -82,6 +95,35 @@ public sealed class ZkTecoClient : IDisposable
         }
 
         return AttendanceRecordParser.ParseAll(blob.AsSpan(4), RecordFormat);
+    }
+
+    /// <summary>Port of pyzk's read_sizes(): CMD_GET_FREE_SIZES, empty
+    /// payload, reply parsed as 20 native (little-endian in practice) 4-
+    /// byte ints - see DeviceSizes for which indices map to which field.
+    /// Returns null rather than throwing on a short/non-ack reply, since
+    /// this is a nice-to-have diagnostic, not something worth failing the
+    /// whole sync over on its own.</summary>
+    private async Task<DeviceSizes?> ReadSizesAsync(CancellationToken ct)
+    {
+        var reply = await SendCommandAsync(ZkCommand.GetFreeSizes, ReadOnlyMemory<byte>.Empty, ct);
+        if (!ZkCommand.IsAck(reply.Command) || reply.Payload.Length < 80)
+        {
+            return null;
+        }
+
+        int ReadInt(int fieldIndex) => BinaryPrimitives.ReadInt32LittleEndian(reply.Payload.AsSpan(fieldIndex * 4, 4));
+
+        return new DeviceSizes(
+            Users: ReadInt(4),
+            Fingers: ReadInt(6),
+            Records: ReadInt(8),
+            Cards: ReadInt(12),
+            FingersCapacity: ReadInt(14),
+            UsersCapacity: ReadInt(15),
+            RecordsCapacity: ReadInt(16),
+            FingersAvailable: ReadInt(17),
+            UsersAvailable: ReadInt(18),
+            RecordsAvailable: ReadInt(19));
     }
 
     /// <summary>Port of pyzk's read_with_buffer: asks the device to prepare

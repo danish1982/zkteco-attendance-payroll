@@ -68,9 +68,14 @@ public partial class DeviceSyncViewModel : ObservableObject
 
             _punchRepository.InsertMany(punches);
 
+            // The device's own reported record count, if it sent one -
+            // a big mismatch against how many we actually parsed is the
+            // clearest sign RecordFormat is guessed wrong for this device.
+            var deviceReportedCount = client.LastDeviceSizes is { } sizes ? $" Device reports {sizes.Records} total records on file." : string.Empty;
+
             Status = unmatchedDeviceIds.Count == 0
-                ? $"Synced {punches.Count} punches from {records.Count} device log entries."
-                : $"Synced {punches.Count} punches from {records.Count} device log entries. " +
+                ? $"Synced {punches.Count} punches from {records.Count} device log entries.{deviceReportedCount}"
+                : $"Synced {punches.Count} punches from {records.Count} device log entries.{deviceReportedCount} " +
                   $"{unmatchedDeviceIds.Count} device id(s) have no matching employee: {string.Join(", ", unmatchedDeviceIds)}. " +
                   "Set that employee's Device Enroll Id on the Employees tab and sync again.";
         }
