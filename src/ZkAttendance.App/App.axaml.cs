@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
+using ZkAttendance.Core.Persistence;
 
 namespace ZkAttendance.App;
 
@@ -15,10 +16,13 @@ public partial class App : Application
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
-            // Wiring to real Core services (database, device client, payroll
-            // calculator) lands in a later phase once those exist - this is
-            // just the skeleton's "does a window open at all" checkpoint.
-            desktop.MainWindow = new MainWindow();
+            // A real, persistent file next to the executable - everything
+            // the UI shows comes from this database, not an in-memory one
+            // (that's only ever used by tests/the designer, via
+            // MainWindow's parameterless constructor).
+            var dbPath = Path.Combine(AppContext.BaseDirectory, "attendance.db");
+            var connection = ZkAttendanceDatabase.OpenAndEnsureCreated(dbPath);
+            desktop.MainWindow = new MainWindow(connection);
         }
 
         base.OnFrameworkInitializationCompleted();

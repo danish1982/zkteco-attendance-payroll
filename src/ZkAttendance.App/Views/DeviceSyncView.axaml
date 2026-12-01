@@ -1,0 +1,24 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:ZkAttendance.App.ViewModels"
+             x:Class="ZkAttendance.App.Views.DeviceSyncView"
+             x:DataType="vm:DeviceSyncViewModel">
+
+    <StackPanel Margin="16" Spacing="8" MaxWidth="420">
+        <TextBlock Text="ZKTeco Device Sync" FontWeight="Bold" FontSize="16" />
+        <TextBlock Text="Pulls attendance logs from the device over the shop's local network and matches each punch to an employee by Device Enroll Id (set on the Employees tab)." TextWrapping="Wrap" Foreground="Gray" />
+
+        <TextBlock Text="Device IP" />
+        <TextBox Text="{Binding Host}" />
+
+        <TextBlock Text="Port" />
+        <NumericUpDown Value="{Binding Port}" Minimum="1" Maximum="65535" FormatString="F0" />
+
+        <TextBlock Text="Communication Key (0 if the device has none set)" />
+        <NumericUpDown Value="{Binding CommKey}" Minimum="0" FormatString="F0" />
+
+        <Button Content="Sync Now" Command="{Binding SyncCommand}" IsEnabled="{Binding !IsSyncing}" Margin="0,8,0,0" />
+
+        <TextBlock Text="{Binding Status}" TextWrapping="Wrap" Margin="0,8,0,0" />
+    </StackPanel>
+</UserControl>

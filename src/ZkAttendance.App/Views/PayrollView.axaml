@@ -1,0 +1,79 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:ZkAttendance.App.ViewModels"
+             xmlns:domain="using:ZkAttendance.Core.Domain"
+             xmlns:sys="using:System"
+             xmlns:conv="using:Avalonia.Data.Converters"
+             x:Class="ZkAttendance.App.Views.PayrollView"
+             x:DataType="vm:PayrollViewModel">
+
+    <Grid ColumnDefinitions="1*,16,1*" Margin="16">
+
+        <StackPanel Grid.Column="0" Spacing="8">
+            <TextBlock Text="Payroll Report" FontWeight="Bold" FontSize="16" />
+
+            <TextBlock Text="Employee" />
+            <ComboBox ItemsSource="{Binding Employees}" SelectedItem="{Binding SelectedEmployee}" HorizontalAlignment="Stretch">
+                <ComboBox.ItemTemplate>
+                    <DataTemplate x:DataType="domain:Employee">
+                        <TextBlock Text="{Binding Name}" />
+                    </DataTemplate>
+                </ComboBox.ItemTemplate>
+            </ComboBox>
+            <Button Content="Refresh Employee List" Command="{Binding ReloadEmployeesCommand}" />
+
+            <TextBlock Text="Period Start" />
+            <DatePicker SelectedDate="{Binding PeriodStart}" />
+
+            <TextBlock Text="Period End" />
+            <DatePicker SelectedDate="{Binding PeriodEnd}" />
+
+            <Button Content="Calculate" Command="{Binding CalculateCommand}" Margin="0,8,0,0" />
+
+            <TextBlock Text="{Binding Status}" Foreground="Gray" TextWrapping="Wrap" />
+
+            <Border BorderBrush="Gray" BorderThickness="0,1,0,0" Margin="0,12,0,0" Padding="0,12,0,0">
+                <StackPanel Spacing="4" IsVisible="{Binding Result, Converter={x:Static conv:ObjectConverters.IsNotNull}}">
+                    <TextBlock Text="{Binding Result.EmployeeName, StringFormat='Employee: {0}'}" FontWeight="Bold" />
+                    <TextBlock Text="{Binding Result.BaseMonthlySalary, StringFormat='Base monthly salary: Rs {0:N2}'}" />
+                    <TextBlock Text="{Binding Result.HolidayDaysInPeriod, StringFormat='Holiday days in period: {0}'}" />
+                    <TextBlock Text="{Binding Result.HolidayPay, StringFormat='Holiday pay: Rs {0:N2}'}" />
+                    <TextBlock Text="{Binding Result.ActualWorkedMinutes, StringFormat='Actual worked minutes: {0}'}" />
+                    <TextBlock Text="{Binding Result.ExtraOrShortMinutes, StringFormat='Extra / short minutes: {0}'}" />
+                    <TextBlock Text="{Binding Result.FinalPay, StringFormat='Base pay (time-proportional): Rs {0:N2}'}" FontWeight="Bold" />
+                    <TextBlock Text="{Binding Result.DaysPresent, StringFormat='Days present: {0}'}" Margin="0,8,0,0" />
+                    <TextBlock Text="{Binding Result.LunchAllowanceTotal, StringFormat='Lunch allowance: Rs {0:N2}'}" />
+                    <TextBlock Text="{Binding Result.TransportAllowanceTotal, StringFormat='Transport allowance: Rs {0:N2}'}" />
+                    <TextBlock Text="{Binding Result.BreakfastAllowanceTotal, StringFormat='Breakfast allowance: Rs {0:N2}'}" />
+                    <TextBlock Text="{Binding Result.DinnerAllowanceTotal, StringFormat='Dinner allowance: Rs {0:N2}'}" />
+                    <TextBlock Text="{Binding Result.PunctualityBonusDays, StringFormat='Punctuality bonus days: {0}'}" />
+                    <TextBlock Text="{Binding Result.PunctualityBonusTotal, StringFormat='Punctuality bonus: Rs {0:N2}'}" />
+                    <TextBlock Text="{Binding Result.TotalAllowances, StringFormat='Total allowances: Rs {0:N2}'}" FontWeight="Bold" />
+                    <TextBlock Text="{Binding Result.GrossPay, StringFormat='GROSS PAY: Rs {0:N2}'}" FontWeight="Bold" FontSize="16" Margin="0,8,0,0" />
+                </StackPanel>
+            </Border>
+        </StackPanel>
+
+        <StackPanel Grid.Column="2" Spacing="8">
+            <TextBlock Text="Holiday Dates for Selected Employee" FontWeight="Bold" FontSize="16" />
+            <TextBlock Text="Approved paid leave days - any other day with no attendance punch is treated as an unpaid absence." TextWrapping="Wrap" Foreground="Gray" />
+
+            <DatePicker SelectedDate="{Binding NewHolidayDate}" />
+            <Button Content="Add Holiday Date" Command="{Binding AddHolidayDateCommand}" />
+
+            <ListBox ItemsSource="{Binding HolidayDates}" Height="300">
+                <ListBox.ItemTemplate>
+                    <DataTemplate x:DataType="sys:DateOnly">
+                        <Grid ColumnDefinitions="1*,Auto">
+                            <TextBlock Grid.Column="0" Text="{Binding}" VerticalAlignment="Center" />
+                            <Button Grid.Column="1" Content="Remove"
+                                    Command="{Binding $parent[ListBox].((vm:PayrollViewModel)DataContext).RemoveHolidayDateCommand}"
+                                    CommandParameter="{Binding}" />
+                        </Grid>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+        </StackPanel>
+
+    </Grid>
+</UserControl>
