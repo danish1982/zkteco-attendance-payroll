@@ -1,0 +1,110 @@
+using ZkAttendance.Core.Device;
+
+namespace ZkAttendance.Core.Tests.Device;
+
+/// <summary>Exercises ZkTecoClient against MockZkDevice (a scripted local
+/// TCP server) - confirms the handshake/auth/read-with-buffer sequencing
+/// is wired correctly. This is NOT a substitute for testing against a real
+/// TX628 - see ZkTecoClient's own docs on what still needs that.</summary>
+public class ZkTecoClientTests
+{
+    private const ushort SessionId = 1;
+
+    [Fact]
+    public async Task ConnectAsync_DeviceAcksDirectly_Succeeds_NoAuthAttempted()
+    {
+        await using var device = new MockZkDevice(request => request.Command switch
+        {
+            ZkCommand.ConnectRequest => (ZkCommand.AckOk, Array.Empty<byte>()),
+            _ => throw new InvalidOperationException($"Unexpected command {request.Command} - auth should not have been attempted."),
+        }, SessionId);
+
+        using var client = await ZkTecoClient.ConnectAsync("127.0.0.1", device.Port);
+
+        Assert.NotNull(client);
+    }
+
+    [Fact]
+    public async Task ConnectAsync_DeviceRequiresAuth_SendsCorrectCommKey_Succeeds()
+    {
+        const int commKey = 12345;
+        var expectedKey = ZkCommKey.Make(commKey, SessionId);
+
+        await using var device = new MockZkDevice(request => request.Command switch
+        {
+            ZkCommand.ConnectRequest => (ZkCommand.AckUnauthorized, Array.Empty<byte>()),
+            ZkCommand.AuthRequest when request.Payload.AsSpan().SequenceEqual(expectedKey) => (ZkCommand.AckOk, Array.Empty<byte>()),
+            ZkCommand.AuthRequest => (ZkCommand.AckError, Array.Empty<byte>()),
+            _ => throw new InvalidOperationException($"Unexpected command {request.Command}"),
+        }, SessionId);
+
+        using var client = await ZkTecoClient.ConnectAsync("127.0.0.1", device.Port, commKey);
+
+        Assert.NotNull(client);
+    }
+
+    [Fact]
+    public async Task ConnectAsync_DeviceRejectsAuth_ThrowsZkProtocolException()
+    {
+        await using var device = new MockZkDevice(request => request.Command switch
+        {
+            ZkCommand.ConnectRequest => (ZkCommand.AckUnauthorized, Array.Empty<byte>()),
+            ZkCommand.AuthRequest => (ZkCommand.AckError, Array.Empty<byte>()),
+            _ => throw new InvalidOperationException($"Unexpected command {request.Command}"),
+        }, SessionId);
+
+        await Assert.ThrowsAsync<ZkProtocolException>(() => ZkTecoClient.ConnectAsync("127.0.0.1", device.Port, commKey: 999));
+    }
+
+    [Fact]
+    public async Task GetAttendanceLogsAsync_SmallBlobReturnedDirectly_ParsesTheRecord()
+    {
+        var blob = Convert.FromHexString("10000000" + "07000000d534e2310100000063000000"); // 4-byte header + one 16-byte record
+
+        await using var device = new MockZkDevice(request => request.Command switch
+        {
+            ZkCommand.ConnectRequest => (ZkCommand.AckOk, Array.Empty<byte>()),
+            ZkCommand.PrepareData => (ZkCommand.Data, blob), // fits in one packet - no chunked read needed
+            _ => throw new InvalidOperationException($"Unexpected command {request.Command}"),
+        }, SessionId);
+
+        using var client = await ZkTecoClient.ConnectAsync("127.0.0.1", device.Port);
+        var records = await client.GetAttendanceLogsAsync();
+
+        Assert.Single(records);
+        Assert.Equal("7", records[0].DeviceUserId);
+        Assert.Equal(new DateTime(2026, 1, 15, 10, 30, 45), records[0].Timestamp);
+    }
+
+    [Fact]
+    public async Task GetAttendanceLogsAsync_ChunkedViaPrepareReadBufferFreeData_ParsesTheRecord()
+    {
+        var blob = Convert.FromHexString("10000000" + "07000000d534e2310100000063000000"); // 20 bytes total
+        var prepareReplyPayload = new byte[5];
+        prepareReplyPayload[0] = 1;
+        BitConverter.TryWriteBytes(prepareReplyPayload.AsSpan(1), blob.Length);
+
+        var freeDataSent = false;
+        (ushort, byte[]) HandleFreeData()
+        {
+            freeDataSent = true;
+            return (ZkCommand.AckOk, Array.Empty<byte>());
+        }
+
+        await using var device = new MockZkDevice(request => request.Command switch
+        {
+            ZkCommand.ConnectRequest => (ZkCommand.AckOk, Array.Empty<byte>()),
+            ZkCommand.PrepareData => (ZkCommand.AckOk, prepareReplyPayload),
+            ZkCommand.ReadBuffer => (ZkCommand.AckData, blob),
+            ZkCommand.FreeData => HandleFreeData(),
+            _ => throw new InvalidOperationException($"Unexpected command {request.Command}"),
+        }, SessionId);
+
+        using var client = await ZkTecoClient.ConnectAsync("127.0.0.1", device.Port);
+        var records = await client.GetAttendanceLogsAsync();
+
+        Assert.Single(records);
+        Assert.Equal("7", records[0].DeviceUserId);
+        Assert.True(freeDataSent);
+    }
+}

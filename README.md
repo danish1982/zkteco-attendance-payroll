@@ -63,9 +63,10 @@ via `dotnet publish -r win-x64 --self-contained`.
   (these are defaults in the app - change them in Settings if the device's
   IP ever changes)
 - Device Number `101`, Communication key `0` (no encrypted handshake
-  needed - confirm this is still `0` if the real device ever rejects a
-  connection; a nonzero key needs the protocol's auth handshake, not yet
-  implemented)
+  needed in that case - the auth handshake for a nonzero key IS
+  implemented and tested against a mock device, so this is covered either
+  way; confirm the real key hasn't changed if a real connection is ever
+  rejected)
 - Already holds **75,545** log entries across **16** enrolled users at
   last check - real volume to design the sync for, not a toy dataset
 
@@ -75,6 +76,17 @@ open-source clients - not from an official ZKTeco SDK. **This is the single
 highest-uncertainty part of the whole app** until tested against the real
 device; expect this to need adjusting once that happens, same as the
 FBR Fiscal Component integration did in the sister project.
+
+The checksum, packet framing, comm-key auth, and timestamp encoding in
+`ZkAttendance.Core/Device` were cross-checked byte-for-byte against pyzk's
+own reference implementation (not just internally self-consistent - see
+that folder's tests), so those are trustworthy. The one genuinely open
+question is which of the three known fixed-size attendance-record layouts
+(8/16/40 bytes) the real TX628 actually uses - there's no protocol-level
+way to detect this without a command this port doesn't implement yet.
+`ZkTecoClient.RecordFormat` defaults to 16 bytes (the most common on newer
+firmware) and is a one-line change, not a code change, if the real device's
+decoded timestamps come out nonsensical and it turns out to need 8 or 40.
 
 ## Building
 
